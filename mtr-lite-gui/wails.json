@@ -1,0 +1,13 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "L1 GoMTR",
+  "outputfilename": "l1-gomtr",
+  "frontend:install": "npm install",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "author": {
+    "name": "Wilson Ritt",
+    "email": "wilson.ritt@l1consultoria.com.br"
+  }
+}
