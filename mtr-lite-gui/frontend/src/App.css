@@ -517,6 +517,14 @@ button:disabled {
     min-width: 0;
 }
 
+.mtr-view-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+}
+
 .hop-chart {
     padding: 9px 10px;
     border: 1px solid #d7dde3;
@@ -549,6 +557,187 @@ button:disabled {
 .hop-chart-title em {
     flex: 0 0 auto;
     margin-left: auto;
+}
+
+.route-node-view {
+    position: relative;
+    margin-top: 12px;
+    padding: 10px;
+    min-height: 390px;
+    border: 1px solid #d7dde3;
+    border-radius: 6px;
+    background: #ffffff;
+}
+
+.route-node-zoom {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 2;
+    display: inline-flex;
+    overflow: hidden;
+    border: 1px solid #bfc9d4;
+    border-radius: 5px;
+    background: #ffffff;
+    box-shadow: 0 2px 8px rgba(23, 31, 39, 0.08);
+}
+
+.route-node-zoom button {
+    min-width: 34px;
+    height: 28px;
+    padding: 0 9px;
+    border: 0;
+    border-right: 1px solid #d7dde3;
+    border-radius: 0;
+    background: transparent;
+    color: #243140;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.route-node-zoom .route-node-export-button {
+    min-width: 38px;
+}
+
+.route-node-zoom button:last-child {
+    border-right: 0;
+}
+
+.route-node-zoom button:hover {
+    background: #eef3f8;
+}
+
+.route-node-scroll {
+    width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior: contain;
+    cursor: grab;
+    user-select: none;
+}
+
+.route-node-scroll.dragging {
+    cursor: grabbing;
+}
+
+.route-node-svg {
+    min-width: 100%;
+    display: block;
+}
+
+.save-icon {
+    position: relative;
+    display: inline-block;
+    width: 15px;
+    height: 15px;
+    border: 2px solid currentColor;
+    border-radius: 2px;
+    vertical-align: -2px;
+}
+
+.save-icon::before {
+    content: "";
+    position: absolute;
+    left: 3px;
+    top: -2px;
+    width: 6px;
+    height: 5px;
+    border-left: 2px solid currentColor;
+    border-right: 2px solid currentColor;
+    background: currentColor;
+}
+
+.save-icon::after {
+    content: "";
+    position: absolute;
+    left: 3px;
+    right: 3px;
+    bottom: 2px;
+    height: 5px;
+    border: 1px solid currentColor;
+    border-radius: 1px;
+    background: transparent;
+}
+
+.route-edge {
+    fill: none;
+    stroke: #7f8c99;
+    stroke-width: 5;
+    stroke-linecap: round;
+    opacity: 0.68;
+}
+
+.route-node-group {
+    cursor: default;
+}
+
+.route-node-group:not(:first-child) {
+    cursor: copy;
+}
+
+.route-node {
+    stroke: #ffffff;
+    stroke-width: 2;
+    filter: drop-shadow(0 1px 1px rgba(23, 31, 39, 0.18));
+}
+
+.route-node-source {
+    stroke: #ffffff;
+    stroke-width: 2;
+}
+
+.route-node-target-ring {
+    stroke: #2d7fd3;
+    stroke-width: 3;
+    filter: drop-shadow(0 1px 1px rgba(23, 31, 39, 0.18));
+}
+
+.route-node-label {
+    fill: #4e5964;
+    font-size: 11px;
+    font-weight: 700;
+    pointer-events: none;
+}
+
+.route-node-label-top {
+    fill: #66717d;
+    font-size: 10px;
+    font-weight: 600;
+}
+
+.route-node-tooltip {
+    position: fixed;
+    z-index: 8;
+    display: grid;
+    gap: 3px;
+    width: max-content;
+    max-width: 300px;
+    padding: 8px 9px;
+    border: 1px solid #1f2933;
+    border-radius: 5px;
+    background: #1f2933;
+    color: #ffffff;
+    font-size: 12px;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+    box-shadow: 0 8px 18px rgba(0, 0, 0, 0.2);
+}
+
+.route-node-tooltip strong {
+    margin-bottom: 2px;
+}
+
+.route-node-tooltip.open-left {
+    transform: translateX(-100%);
+}
+
+.route-node-tooltip.open-up {
+    transform: translateY(-100%);
+}
+
+.route-node-tooltip.open-left.open-up {
+    transform: translate(-100%, -100%);
 }
 
 .latency-chart-wrap {
@@ -721,6 +910,7 @@ button:disabled {
 .dark .table-wrap,
 .dark .chart-panel,
 .dark .hop-chart,
+.dark .route-node-view,
 .dark .metric,
 .dark .whois-inline-card,
 .dark .whois-raw-panel {
@@ -729,7 +919,8 @@ button:disabled {
 }
 
 .dark table,
-.dark .latency-chart {
+.dark .latency-chart,
+.dark .route-node-svg {
     background: #20262d;
 }
 
@@ -769,6 +960,36 @@ button:disabled {
 
 .dark .bad-band {
     fill: #4b2020;
+}
+
+.dark .route-edge {
+    stroke: #73808d;
+}
+
+.dark .route-node-zoom {
+    border-color: #3a444f;
+    background: #20262d;
+}
+
+.dark .route-node-zoom button {
+    border-right-color: #3a444f;
+    color: #dce5ee;
+}
+
+.dark .route-node-zoom button:hover {
+    background: #27313a;
+}
+
+.dark .route-node-label {
+    fill: #c4ccd5;
+}
+
+.dark .route-node-label-top {
+    fill: #a8b3bf;
+}
+
+.dark .route-node-target-ring {
+    stroke: #66a6ee;
 }
 
 .scale-label,

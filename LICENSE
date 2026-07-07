@@ -1,0 +1,74 @@
+# GoMTR Source-Available License (GSAL) v1.0
+
+Copyright (c) 2026 L1 Consultoria
+
+All rights reserved.
+
+## 1. Purpose
+
+The GoMTR source code is made publicly available to promote transparency, security auditing, educational purposes, and community contributions.
+
+This license is **source-available** and **is not an open source license**.
+
+## 2. Permissions
+
+You are permitted to:
+
+- View and study the source code.
+- Compile the software for your own use.
+- Use the official software free of charge for personal, educational, research, or internal business purposes.
+- Modify the source code for your own private use.
+- Submit Pull Requests or patches for consideration by the project maintainer.
+
+## 3. Restrictions
+
+Unless you have prior written permission from the copyright holder, you may **not**:
+
+- Redistribute modified versions of the source code.
+- Redistribute modified binaries.
+- Sell, sublicense, rent, or commercially distribute the software or any derivative work.
+- Offer the software as part of a commercial product or service.
+- Remove or alter copyright notices or license information.
+- Use the GoMTR name, logo, or branding for derivative works in a way that suggests they are official releases.
+
+## 4. Official Releases
+
+Only binaries released through the official GoMTR distribution channels shall be considered official releases.
+
+Modified builds must not be represented as official GoMTR software.
+
+## 5. Contributions
+
+By submitting a Pull Request, patch, or any other contribution, you agree that the project maintainer may use, modify, relicense, or reject your contribution without compensation.
+
+Ownership of the overall project remains exclusively with the copyright holder.
+
+## 6. Warranty
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM THE USE OF THE SOFTWARE.
+
+## 7. Contact
+
+For commercial licensing, redistribution rights, or any use not expressly permitted by this license, please contact the copyright holder.
+
+---
+
+In short:
+
+✔ Source code may be viewed and audited.
+
+✔ The software may be compiled and used free of charge.
+
+✔ Private modifications are allowed.
+
+✔ Contributions via Pull Requests are welcome.
+
+✖ Commercial redistribution is prohibited.
+
+✖ Redistribution of modified versions is prohibited.
+
+✖ Derivative works may not be distributed without prior written permission.
+
+All rights not expressly granted by this license are reserved by the copyright holder.

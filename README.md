@@ -1,6 +1,8 @@
-# L1 GoMTR
+# GoMTR
 
-L1 GoMTR is a lightweight ping, traceroute and MTR-style network diagnostic tool written in Go, with both a CLI and a Wails/React desktop GUI.
+GoMTR is a lightweight, cross-platform network diagnostic tool written in Go, providing both a CLI and a modern desktop GUI built with Wails and React.
+
+Inspired by the traditional MTR utility, GoMTR combines Ping, Traceroute and MTR-style diagnostics into a single application with native support for Windows, Linux and macOS.
 
 The project is split into two Go modules:
 
@@ -9,237 +11,279 @@ mtr-lite/      CLI and reusable diagnostic packages
 mtr-lite-gui/  Wails desktop interface
 ```
 
-## Features
+---
 
-- Ping with packet count or continuous mode
-- MTR mode with per-hop statistics
-- IPv4, IPv6 and auto selection
-- PTR/reverse DNS lookup
-- Basic WHOIS lookup
-- Latency, packet loss and jitter statistics
-- GUI with light/dark mode, charts and TXT/JSON export
+# About
 
-## Requirements
+The goal of GoMTR is to provide a modern, native network troubleshooting tool that is:
 
-### Common
+- Lightweight
+- Fast
+- Cross-platform
+- Easy to audit
+- Free to use
 
-- Go `1.26.4` or newer
+Unlike many existing network utilities, GoMTR focuses on transparency, usability and modern desktop integration while remaining faithful to traditional networking tools.
+
+---
+
+# Security & Transparency
+
+Network diagnostic applications often require elevated privileges (Administrator, root or raw socket capabilities) to send ICMP packets.
+
+For that reason, the complete source code is publicly available so anyone can inspect, audit and verify exactly what the application does.
+
+Official release binaries are built directly from this repository through GitHub Actions, allowing users to verify that released artifacts correspond to the published source code.
+
+GoMTR does **not** collect telemetry, analytics or personal information.
+
+---
+
+# Features
+
+Current features include:
+
+- Ping
+- Traceroute
+- MTR mode
+- IPv4
+- IPv6
+- Automatic IP version selection
+- Reverse DNS (PTR)
+- WHOIS lookup
+- Per-hop latency statistics
+- Packet loss statistics
+- Jitter calculation
+- Modern desktop GUI
+- Light/Dark theme
+- TXT export
+- JSON export
+
+---
+
+# Roadmap
+
+Planned features include:
+
+- ASN lookup
+- GeoIP lookup
+- BGP information
+- MPLS label decoding
+- TCP probes
+- UDP probes
+- Paris Traceroute
+- Packet capture export
+- Historical charts
+- Plugin architecture
+- Additional export formats
+
+---
+
+# Requirements
+
+## Common
+
+- Go 1.26.4 or newer
 - Git
 
-### GUI
+## GUI
 
-- Node.js and npm
-- Wails CLI v2:
+- Node.js
+- npm
+- Wails CLI v2
+
+Install Wails:
 
 ```bash
 go install github.com/wailsapp/wails/v2/cmd/wails@latest
 ```
 
-Check your setup:
+Verify your environment:
 
 ```bash
 wails doctor
 ```
 
-## Build the CLI
+---
 
-### Windows
+# Build the CLI
+
+## Windows
 
 ```powershell
 cd mtr-lite
 go mod download
-go build -o mtr-lite.exe
+go build -o gomtr.exe
 ```
 
-If Go reports a VCS stamping error, build with:
+If Go reports a VCS stamping error:
 
 ```powershell
-go build -buildvcs=false -o mtr-lite.exe
+go build -buildvcs=false -o gomtr.exe
 ```
 
-Run examples:
+Examples:
 
 ```powershell
-.\mtr-lite.exe 8.8.8.8
-.\mtr-lite.exe -mtr -ptr 8.8.8.8
-.\mtr-lite.exe -mtr -c 20 -interval-ms 500 -ptr -whois google.com
-.\mtr-lite.exe -trace -max-hops 30 -probes 3 8.8.8.8
+.\gomtr.exe 8.8.8.8
+.\gomtr.exe -mtr -ptr 8.8.8.8
+.\gomtr.exe -mtr -c 20 -interval-ms 500 -ptr -whois google.com
+.\gomtr.exe -trace -max-hops 30 -probes 3 8.8.8.8
 ```
 
-### Linux
+---
+
+## Linux
 
 ```bash
 cd mtr-lite
 go mod download
-go build -o mtr-lite
+go build -o gomtr
 ```
 
-Run examples:
+Examples:
 
 ```bash
-./mtr-lite 8.8.8.8
-./mtr-lite -mtr -ptr 8.8.8.8
-./mtr-lite -mtr -c 20 -interval-ms 500 -ptr -whois google.com
-./mtr-lite -trace -max-hops 30 -probes 3 8.8.8.8
+./gomtr 8.8.8.8
+./gomtr -mtr -ptr 8.8.8.8
+./gomtr -mtr -c 20 -interval-ms 500 -ptr -whois google.com
+./gomtr -trace -max-hops 30 -probes 3 8.8.8.8
 ```
 
-### ICMP Permissions
+---
 
-Ping/traceroute style tools may require elevated permissions depending on the OS, firewall and socket implementation.
+# ICMP Permissions
 
-On Linux, run with `sudo` if needed:
+Ping and traceroute utilities may require elevated privileges depending on the operating system.
+
+## Linux
+
+Run with sudo:
 
 ```bash
-sudo ./mtr-lite -mtr 8.8.8.8
+sudo ./gomtr
 ```
 
-Or grant raw socket capability to the binary:
+Or grant raw socket capability:
 
 ```bash
-sudo setcap cap_net_raw+ep ./mtr-lite
+sudo setcap cap_net_raw+ep ./gomtr
 ```
 
-On Windows, run PowerShell or the executable as Administrator if probes fail due to permissions.
+## Windows
 
-## Build the GUI
+Run the application as Administrator if ICMP probes fail because of operating system restrictions.
 
-### Windows
+---
+
+# Build the GUI
+
+## Windows
 
 ```powershell
 cd mtr-lite-gui
 go mod download
+
 cd frontend
 npm install
 npm run build
+
 cd ..
+
 wails build -clean
 ```
 
-The executable will be created at:
+The executable will be generated at:
 
 ```text
-mtr-lite-gui/build/bin/l1-gomtr.exe
+mtr-lite-gui/build/bin/gomtr-l1-sistemas.exe
 ```
 
-For local development with hot reload:
+Development mode:
 
 ```powershell
-cd mtr-lite-gui
 wails dev
 ```
 
-### Linux
+---
 
-Install Wails Linux dependencies first. On Debian/Ubuntu:
+## Linux
+
+Install Wails dependencies first.
+
+Debian/Ubuntu:
 
 ```bash
 sudo apt update
-sudo apt install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.0-dev
+
+sudo apt install \
+    build-essential \
+    pkg-config \
+    libgtk-3-dev \
+    libwebkit2gtk-4.0-dev
 ```
 
-Depending on your distribution/Wails version, WebKitGTK package names may differ. If `wails doctor` reports missing packages, follow its suggested package list.
-
-Build:
+Then build:
 
 ```bash
 cd mtr-lite-gui
+
 go mod download
+
 cd frontend
 npm install
 npm run build
+
 cd ..
+
 wails build -clean
 ```
 
-The executable will be created under:
-
-```text
-mtr-lite-gui/build/bin/
-```
-
-For local development:
+Development mode:
 
 ```bash
-cd mtr-lite-gui
 wails dev
 ```
 
-## Cross-building Notes
+# GitHub Actions
 
-The CLI can usually be cross-compiled with Go:
+This repository contains a GitHub Actions workflow that automatically builds official releases.
 
-```bash
-cd mtr-lite
-GOOS=windows GOARCH=amd64 go build -o mtr-lite.exe
-GOOS=linux GOARCH=amd64 go build -o mtr-lite
-```
-
-On Windows PowerShell:
-
-```powershell
-cd mtr-lite
-$env:GOOS="windows"; $env:GOARCH="amd64"; go build -o mtr-lite.exe
-$env:GOOS="linux"; $env:GOARCH="amd64"; go build -o mtr-lite
-$env:GOOS=""; $env:GOARCH=""
-```
-
-The GUI is a native desktop app and is best built on the target OS because Wails depends on native WebView/WebKit toolchains.
-
-## GitHub Actions Builds
-
-This repository includes a GitHub Actions workflow at:
+Artifacts include:
 
 ```text
-.github/workflows/build.yml
+gomtr-win64.exe
+gomtr-win32.exe
+gomtr-linux-amd64
+gomtr-macos-universal.zip
 ```
 
-It runs automatically on every push to `main` and can also be started manually from the GitHub Actions tab with `workflow_dispatch`.
+Each official binary is generated directly from this repository to improve transparency and reproducibility.
 
-The workflow builds the GUI on native runners and publishes a downloadable artifact named `l1-gomtr-build`. Inside that artifact there is a `build/` folder with:
+---
 
-```text
-l1-gomtr-win64.exe
-l1-gomtr-win32.exe
-l1-gomtr-linux-amd64
-l1-gomtr-macos-universal.zip
-```
-
-The macOS artifact is zipped because macOS apps are `.app` bundles, which are directories.
-
-To download:
-
-1. Open the repository on GitHub.
-2. Go to **Actions**.
-3. Open the latest successful **Build L1 GoMTR** run.
-4. Download the `l1-gomtr-build` artifact.
-
-Notes:
-
-- Windows users normally only need the `.exe`.
-- Linux users may need to make the file executable with `chmod +x l1-gomtr-linux-amd64`.
-- macOS users need to unzip `l1-gomtr-macos-universal.zip`.
-- The macOS app is not signed/notarized by default, so Gatekeeper may warn on first open.
-- The root `build/` folder is ignored by Git because it is generated output.
-
-## Project Layout
+# Project Layout
 
 ```text
 mtr-lite/
-  main.go                  CLI entrypoint
-  internal/app/            orchestration and summary models
-  internal/dns/            DNS and PTR lookup
-  internal/ping/           ICMP ping
-  internal/traceroute/     traceroute probes
-  internal/whois/          WHOIS lookup
+  main.go
+  internal/
+    app/
+    dns/
+    ping/
+    traceroute/
+    whois/
 
 mtr-lite-gui/
-  app.go                   Wails backend bindings
-  frontend/                React frontend
-  build/                   Wails build assets and output
-  wails.json               Wails project config
+  app.go
+  frontend/
+  build/
+  wails.json
 ```
 
-## Useful Commands
+---
+
+# Useful Commands
 
 Run tests:
 
@@ -257,32 +301,55 @@ Format Go code:
 gofmt -w mtr-lite mtr-lite-gui
 ```
 
-Clean local build artifacts:
+---
 
-```bash
-rm -rf mtr-lite/.gocache mtr-lite/.gotmp
-rm -rf mtr-lite-gui/.gocache mtr-lite-gui/.gotmp
-rm -rf mtr-lite-gui/frontend/dist
-```
+# Contributing
 
-On Windows PowerShell:
+Bug reports, feature requests and Pull Requests are always welcome.
 
-```powershell
-Remove-Item -Recurse -Force mtr-lite\.gocache,mtr-lite\.gotmp -ErrorAction SilentlyContinue
-Remove-Item -Recurse -Force mtr-lite-gui\.gocache,mtr-lite-gui\.gotmp -ErrorAction SilentlyContinue
-Remove-Item -Recurse -Force mtr-lite-gui\frontend\dist -ErrorAction SilentlyContinue
-```
+Please open an Issue before implementing major changes so the proposed solution can be discussed first.
 
-## GitHub Checklist
+By submitting code to this repository, you agree that your contribution may be incorporated into the project under its license.
 
-Before publishing:
+---
 
-- Confirm `mtr-lite-gui/build/bin/` binaries are ignored or intentionally released separately.
-- Do not commit local cache folders such as `.gocache` or `.gotmp`.
-- Run `go test ./...` in both modules.
-- Run `npm run build` in `mtr-lite-gui/frontend`.
-- Add screenshots or release binaries if desired.
+# Philosophy
 
-## License
+GoMTR aims to remain:
 
-Add a license before publishing publicly, for example MIT, Apache-2.0 or a private/proprietary license.
+- Native
+- Lightweight
+- Fast
+- Cross-platform
+- Easy to audit
+- Community friendly
+
+The project prioritizes reliability, transparency and simplicity over feature bloat.
+
+---
+
+# License
+
+GoMTR is distributed under the **GoMTR Source-Available License (GSAL)**.
+
+The complete source code is publicly available so users can audit the application and verify its behavior.
+
+You may:
+
+- View the source code
+- Compile it yourself
+- Use the software free of charge
+- Submit Pull Requests
+
+You may not:
+
+- Redistribute modified versions
+- Redistribute modified binaries
+- Commercially redistribute the software
+- Create commercial derivative works without prior written permission
+
+See the LICENSE file for the complete license terms.
+
+---
+
+Maintained by **L1 Consultoria**.

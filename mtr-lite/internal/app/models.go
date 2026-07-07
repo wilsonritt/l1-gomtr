@@ -83,7 +83,11 @@ type MTRHopStats struct {
 }
 
 type MTRSample struct {
-	RTTMs    int64  `json:"rtt_ms"`
-	Success  bool   `json:"success"`
-	ErrorMsg string `json:"error_msg,omitempty"`
+	IP       string     `json:"ip,omitempty"`
+	Hostname string     `json:"hostname,omitempty"`
+	Whois    *WhoisInfo `json:"whois,omitempty"`
+	Round    int        `json:"round"`
+	RTTMs    int64      `json:"rtt_ms"`
+	Success  bool       `json:"success"`
+	ErrorMsg string     `json:"error_msg,omitempty"`
 }

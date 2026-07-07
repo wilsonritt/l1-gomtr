@@ -132,13 +132,13 @@ func (a *App) Stop() {
 
 func (a *App) ExportResult(format string, content string) (string, error) {
 	format = strings.ToLower(strings.TrimSpace(format))
-	if format != "txt" && format != "json" {
+	if format != "txt" && format != "json" && format != "html" {
 		return "", fmt.Errorf("formato invalido: %s", format)
 	}
 
 	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
 		Title:           "Exportar resultado",
-		DefaultFilename: "l1-gomtr-resultado." + format,
+		DefaultFilename: "gomtr-l1-sistemas-resultado." + format,
 		Filters: []runtime.FileFilter{
 			{
 				DisplayName: strings.ToUpper(format) + " (*." + format + ")",

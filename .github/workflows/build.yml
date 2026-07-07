@@ -1,4 +1,4 @@
-name: Build L1 GoMTR
+name: Build GoMTR - L1 Sistemas
 
 on:
   push:
@@ -206,8 +206,8 @@ jobs:
           mkdir -p build
           if [ -d "mtr-lite-gui/build/bin/l1-gomtr-macos.app" ]; then
             ditto -c -k --sequesterRsrc --keepParent "mtr-lite-gui/build/bin/l1-gomtr-macos.app" "build/l1-gomtr-macos-universal.zip"
-          elif [ -d "mtr-lite-gui/build/bin/L1 GoMTR.app" ]; then
-            ditto -c -k --sequesterRsrc --keepParent "mtr-lite-gui/build/bin/L1 GoMTR.app" "build/l1-gomtr-macos-universal.zip"
+          elif [ -d "mtr-lite-gui/build/bin/GoMTR - L1 Sistemas.app" ]; then
+            ditto -c -k --sequesterRsrc --keepParent "mtr-lite-gui/build/bin/GoMTR - L1 Sistemas.app" "build/l1-gomtr-macos-universal.zip"
           else
             find mtr-lite-gui/build/bin -maxdepth 2 -type f -o -type d
             exit 1

@@ -91,6 +91,30 @@ function App() {
         return () => document.removeEventListener('mousedown', closeMenus);
     }, []);
 
+    useEffect(() => {
+        function blockAppZoom(event) {
+            if (event.ctrlKey) {
+                event.preventDefault();
+            }
+        }
+
+        function blockZoomShortcuts(event) {
+            if (!event.ctrlKey) {
+                return;
+            }
+            if (['+', '-', '=', '0', 'NumpadAdd', 'NumpadSubtract', 'Numpad0'].includes(event.key) || ['Equal', 'Minus', 'Digit0'].includes(event.code)) {
+                event.preventDefault();
+            }
+        }
+
+        document.addEventListener('wheel', blockAppZoom, {passive: false, capture: true});
+        document.addEventListener('keydown', blockZoomShortcuts, {capture: true});
+        return () => {
+            document.removeEventListener('wheel', blockAppZoom, {capture: true});
+            document.removeEventListener('keydown', blockZoomShortcuts, {capture: true});
+        };
+    }, []);
+
     const request = useMemo(() => ({
         target,
         count: continuous ? 0 : Number(count),
@@ -202,6 +226,20 @@ function App() {
         }
     }
 
+    async function exportRouteMap(svgMarkup) {
+        const payload = buildExportPayload('mtr', result);
+        if (!payload || !svgMarkup) {
+            setResult((current) => ({...current, error: 'Ainda nÃ£o hÃ¡ mapa para exportar.'}));
+            return;
+        }
+
+        const content = formatRouteMapExport(svgMarkup, formatTextExport(payload));
+        const path = await ExportResult('html', content);
+        if (path) {
+            showToast(`Exportado: ${path}`);
+        }
+    }
+
     async function copyExportText() {
         const payload = buildExportPayload(mode, result);
         if (!payload) {
@@ -270,7 +308,7 @@ function App() {
         <main className={`app-shell ${darkMode ? 'dark' : ''}`}>
             <section className="toolbar" aria-label="Controles de diagnostico">
                 <div className="brand">
-                    <button className="logo-link" onClick={() => BrowserOpenURL('https://linktr.ee/l1consultoria')} title="Abrir L1 Consultoria">
+                    <button className="logo-link" onClick={() => BrowserOpenURL('https://linktr.ee/l1consultoria')} title="L1 Consultoria">
                         <img src={logoImage} alt="L1 Consultoria" />
                     </button>
                 </div>
@@ -281,7 +319,7 @@ function App() {
 
                 <div className="segmented" aria-label="Modo">
                     {modes.map((item) => (
-                        <button key={item.id} className={mode === item.id ? 'active' : ''} onClick={() => changeMode(item.id)}>
+                        <button key={item.id} className={mode === item.id ? 'active' : ''} onClick={() => changeMode(item.id)} disabled={running || result.status === 'stopping'}>
                             {item.label}
                         </button>
                     ))}
@@ -363,7 +401,7 @@ function App() {
 
             <section className="result-area">
                 {mode === 'ping' && <PingView result={result} widths={pingWidths} chartConfig={{chartPointLimit, warnMs, redMs}} onResize={(index, event) => resizeColumn(pingWidths, setPingWidths, index, event)} onCopy={copyValue} />}
-                {mode === 'mtr' && <MTRView result={result} widths={mtrWidths} chartConfig={{chartPointLimit, warnMs, redMs}} onResize={(index, event) => resizeColumn(mtrWidths, setMtrWidths, index, event)} onCopy={copyValue} />}
+                {mode === 'mtr' && <MTRView result={result} widths={mtrWidths} chartConfig={{chartPointLimit, warnMs, redMs}} onResize={(index, event) => resizeColumn(mtrWidths, setMtrWidths, index, event)} onCopy={copyValue} onExportRouteMap={exportRouteMap} />}
                 {mode === 'whois' && <WhoisView result={result} onCopy={copyValue} />}
             </section>
         </main>
@@ -434,8 +472,15 @@ function PingView({result, widths, chartConfig, onResize, onCopy}) {
     );
 }
 
-function MTRView({result, widths, chartConfig, onResize, onCopy}) {
+function MTRView({result, widths, chartConfig, onResize, onCopy, onExportRouteMap}) {
     const hops = result.mtrSummary?.hops || [];
+    const [visualMode, setVisualMode] = useState('charts');
+    const [nodeColorMode, setNodeColorMode] = useState('loss');
+    const [nodeLabels, setNodeLabels] = useState({ip: true, hostname: false, hop: true, loss: false, latency: false, avg: false});
+
+    function toggleNodeLabel(label) {
+        setNodeLabels((current) => ({...current, [label]: !current[label]}));
+    }
 
     return (
         <>
@@ -471,20 +516,669 @@ function MTRView({result, widths, chartConfig, onResize, onCopy}) {
                 </table>
             </div>
 
-            <section className="hop-charts">
-                {hops.map((hop) => (
-                    <div className="hop-chart" key={hop.number}>
-                        <div className="hop-chart-title">
-                            <strong>Hop {hop.number}</strong>
-                            <span>{hop.hostname || hop.ip || '*'}</span>
-                            <em>(shift + scroll para mover)</em>
+            <div className="mtr-view-toolbar">
+                <div className="segmented small" aria-label="Visualizacao MTR">
+                    <button className={visualMode === 'charts' ? 'active' : ''} onClick={() => setVisualMode('charts')}>Gráficos por hop</button>
+                    <button className={visualMode === 'nodes' ? 'active' : ''} onClick={() => setVisualMode('nodes')}>Mapa da rota</button>
+                </div>
+                {visualMode === 'nodes' && (
+                    <>
+                        <div className="segmented small" aria-label="Cor dos nos">
+                            <button className={nodeColorMode === 'loss' ? 'active' : ''} onClick={() => setNodeColorMode('loss')}>Cor por perda</button>
+                            <button className={nodeColorMode === 'latency' ? 'active' : ''} onClick={() => setNodeColorMode('latency')}>Cor por latência</button>
                         </div>
-                        <LatencyChart points={buildHopChartPoints(hop)} loss={hop.loss} {...chartConfig} />
-                    </div>
-                ))}
-            </section>
+                        <div className="segmented small" aria-label="Labels dos nos">
+                            <button className={nodeLabels.ip ? 'active' : ''} onClick={() => toggleNodeLabel('ip')}>IP</button>
+                            <button className={nodeLabels.hostname ? 'active' : ''} onClick={() => toggleNodeLabel('hostname')}>Host</button>
+                            <button className={nodeLabels.hop ? 'active' : ''} onClick={() => toggleNodeLabel('hop')}>Hop</button>
+                            <button className={nodeLabels.loss ? 'active' : ''} onClick={() => toggleNodeLabel('loss')}>Perda</button>
+                            <button className={nodeLabels.latency ? 'active' : ''} onClick={() => toggleNodeLabel('latency')}>Lat.</button>
+                            <button className={nodeLabels.avg ? 'active' : ''} onClick={() => toggleNodeLabel('avg')}>Avg</button>
+                        </div>
+                    </>
+                )}
+            </div>
+
+            {visualMode === 'charts' && (
+                <section className="hop-charts">
+                    {hops.map((hop) => (
+                        <div className="hop-chart" key={hop.number}>
+                            <div className="hop-chart-title">
+                                <strong>Hop {hop.number}</strong>
+                                <span>{hop.hostname || hop.ip || '*'}</span>
+                                <em>(shift + scroll para mover)</em>
+                            </div>
+                            <LatencyChart points={buildHopChartPoints(hop)} loss={hop.loss} {...chartConfig} />
+                        </div>
+                    ))}
+                </section>
+            )}
+
+            {visualMode === 'nodes' && (
+                <RouteNodeView hops={hops} targetIP={result.mtrSummary?.ip || ''} colorMode={nodeColorMode} labels={nodeLabels} chartConfig={chartConfig} onCopy={onCopy} onExport={onExportRouteMap} />
+            )}
         </>
     );
+}
+
+function RouteNodeView({hops, targetIP, colorMode, labels, chartConfig, onCopy, onExport}) {
+    const [hover, setHover] = useState(null);
+    const [zoom, setZoom] = useState(1);
+    const svgRef = useRef(null);
+    const scrollRef = useRef(null);
+    const dragRef = useRef(null);
+    const graph = useMemo(() => buildRouteGraph(hops, targetIP, chartConfig, colorMode), [hops, targetIP, chartConfig, colorMode]);
+
+    useEffect(() => () => stopDragMap(), []);
+
+    function changeZoom(delta) {
+        setZoom((current) => clamp(Number((current + delta).toFixed(2)), 0.45, 2.25));
+    }
+
+    function resetZoom() {
+        setZoom(1);
+    }
+
+    function zoomWithWheel(event) {
+        if (!event.ctrlKey) {
+            return;
+        }
+
+        event.preventDefault();
+        event.stopPropagation();
+        event.nativeEvent?.stopImmediatePropagation?.();
+        changeZoom(event.deltaY < 0 ? 0.1 : -0.1);
+    }
+
+    function startDrag(event) {
+        if (event.button !== 0 || event.target.closest('.route-node-group')) {
+            return;
+        }
+
+        const scroll = scrollRef.current;
+        if (!scroll) {
+            return;
+        }
+
+        event.preventDefault();
+        dragRef.current = {
+            x: event.clientX,
+            y: event.clientY,
+            left: scroll.scrollLeft,
+            top: scroll.scrollTop,
+        };
+        scroll.classList.add('dragging');
+        window.addEventListener('mousemove', dragMap);
+        window.addEventListener('mouseup', stopDragMap);
+    }
+
+    function dragMap(event) {
+        const drag = dragRef.current;
+        const scroll = scrollRef.current;
+        if (!drag || !scroll) {
+            return;
+        }
+
+        scroll.scrollLeft = drag.left - (event.clientX - drag.x);
+        scroll.scrollTop = drag.top - (event.clientY - drag.y);
+    }
+
+    function stopDragMap() {
+        scrollRef.current?.classList.remove('dragging');
+        dragRef.current = null;
+        window.removeEventListener('mousemove', dragMap);
+        window.removeEventListener('mouseup', stopDragMap);
+    }
+
+    function exportMap() {
+        const svg = svgRef.current;
+        if (!svg) {
+            return;
+        }
+
+        const clone = svg.cloneNode(true);
+        clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        clone.setAttribute('width', String(graph.width));
+        clone.setAttribute('height', String(graph.height));
+        clone.setAttribute('viewBox', `0 0 ${graph.width} ${graph.height}`);
+        onExport?.(new XMLSerializer().serializeToString(clone));
+    }
+
+    function showTooltip(event, node) {
+        const rawX = event.clientX + 14;
+        const rawY = event.clientY + 14;
+        const openLeft = rawX + 310 > window.innerWidth;
+        const openUp = rawY + 260 > window.innerHeight;
+        setHover({
+            node,
+            x: openLeft ? event.clientX - 14 : rawX,
+            y: openUp ? event.clientY - 14 : rawY,
+            openLeft,
+            openUp,
+        });
+    }
+
+    return (
+        <section className="route-node-view">
+            <div className="route-node-zoom" aria-label="Zoom do mapa da rota">
+                <button type="button" onClick={() => changeZoom(-0.15)} title="Diminuir zoom">-</button>
+                <button type="button" onClick={resetZoom} title="Restaurar zoom">{Math.round(zoom * 100)}%</button>
+                <button type="button" onClick={() => changeZoom(0.15)} title="Aumentar zoom">+</button>
+                <button type="button" className="route-node-export-button" onClick={exportMap} title="Exportar mapa"><span className="save-icon" aria-hidden="true" /></button>
+            </div>
+            <div className="route-node-scroll" ref={scrollRef} onWheel={zoomWithWheel} onMouseDown={startDrag}>
+                <svg ref={svgRef} className="route-node-svg" style={{width: `${graph.width * zoom}px`, height: `${graph.height * zoom}px`}} viewBox={`0 0 ${graph.width} ${graph.height}`} role="img" aria-label="Visualizacao por nos da rota">
+                    {graph.edges.map((edge) => (
+                        <path key={edge.key} className="route-edge" d={edge.path} />
+                    ))}
+                    {graph.nodes.map((node) => (
+                        <g key={node.key} className="route-node-group" onMouseEnter={(event) => showTooltip(event, node)} onMouseMove={(event) => showTooltip(event, node)} onMouseLeave={() => setHover(null)} onClick={() => node.ip && onCopy(node.ip)}>
+                            <RouteNodeShape node={node} />
+                            {nodeLabelLines(node, labels, 'top').length > 0 && (
+                                <text className="route-node-label route-node-label-top" x={node.x} y={node.y - 22} textAnchor="middle">
+                                    {nodeLabelLines(node, labels, 'top').map((line, index) => <tspan key={line} x={node.x} dy={index === 0 ? 0 : 12}>{line}</tspan>)}
+                                </text>
+                            )}
+                            {nodeLabelLines(node, labels, 'bottom').length > 0 && (
+                                <text className="route-node-label" x={node.x} y={node.y + 28} textAnchor="middle">
+                                    {nodeLabelLines(node, labels, 'bottom').map((line, index) => <tspan key={line} x={node.x} dy={index === 0 ? 0 : 12}>{line}</tspan>)}
+                                </text>
+                            )}
+                        </g>
+                    ))}
+                </svg>
+            </div>
+            {hover && <RouteNodeTooltip hover={hover} />}
+        </section>
+    );
+}
+
+function RouteNodeShape({node}) {
+    if (node.kind === 'source') {
+        return <rect className="route-node route-node-source" x={node.x - 11} y={node.y - 11} width="22" height="22" rx="5" fill={node.color} />;
+    }
+
+    if (node.kind === 'target') {
+        return (
+            <>
+                <circle className="route-node route-node-target-ring" cx={node.x} cy={node.y} r="13" fill="transparent" />
+                <circle className="route-node route-node-target" cx={node.x} cy={node.y} r="9" fill={node.color} />
+            </>
+        );
+    }
+
+    return <circle className="route-node" cx={node.x} cy={node.y} r="10" fill={node.color} />;
+}
+
+function RouteNodeTooltip({hover}) {
+    const node = hover.node;
+    return (
+        <div className={`route-node-tooltip ${hover.openLeft ? 'open-left' : ''} ${hover.openUp ? 'open-up' : ''}`} style={{left: `${hover.x}px`, top: `${hover.y}px`}}>
+            <strong>{node.title}</strong>
+            <span>Hop: {node.hopLabel}</span>
+            {node.ip && <span>IP: {node.ip}</span>}
+            {node.hostname && <span>Host: {node.hostname}</span>}
+            <span>Enviados: {node.sent}</span>
+            <span>Recebidos: {node.received}</span>
+            <span>Perda: {node.loss.toFixed(1)}%</span>
+            <span>Último: {node.lastRTTMs}ms</span>
+            <span>Melhor: {node.bestRTTMs}ms</span>
+            <span>Média: {node.avgRTTMs.toFixed(1)}ms</span>
+            <span>Pior: {node.worstRTTMs}ms</span>
+            {node.whois && <span>WHOIS: {formatWhois(node.whois)}</span>}
+        </div>
+    );
+}
+
+function buildRouteGraph(hops, targetIP, chartConfig, colorMode) {
+    const nodeMap = new Map();
+    const edges = new Map();
+    const rounds = new Map();
+    const routePaths = [];
+    const maxSamples = Math.max(0, ...hops.map((hop) => hop.samples?.length || 0));
+
+    const source = makeRouteNode('source', 0, 'Origem', 'Origem');
+    source.kind = 'source';
+    source.received = source.sent = maxSamples;
+    source.color = '#8cc63f';
+    source.layer = 0;
+    nodeMap.set(source.key, source);
+
+    hops.forEach((hop) => {
+        const samples = hop.samples?.length ? hop.samples : buildLegacySamples(hop);
+        const primaryIP = primaryRouteIP(hop, samples);
+        samples.forEach((sample, sampleIndex) => {
+            const ip = routeSampleIP(hop, sample, primaryIP);
+            const hostname = sample.hostname || (ip && ip === hop.ip ? hop.hostname : '');
+            const whois = sample.whois || (ip && ip === hop.ip ? hop.whois : null);
+            const key = routeNodeKey(ip, hop.number);
+            let node = nodeMap.get(key);
+            if (!node) {
+                const title = ip ? (hostname || ip) : 'Sem resposta';
+                node = makeRouteNode(key, hop.number, title, ip ? `${hop.number}` : `${hop.number} *`);
+                node.ip = ip;
+                node.hostname = hostname;
+                node.whois = whois;
+                if (ip && ip === targetIP) {
+                    node.kind = 'target';
+                    node.title = hostname || ip || 'Destino';
+                }
+                nodeMap.set(key, node);
+            }
+            if (!node.hostname && hostname) {
+                node.hostname = hostname;
+                node.title = hostname;
+            }
+            node.hops.add(hop.number);
+
+            node.sent += 1;
+            if (sample.success) {
+                node.received += 1;
+                node.rtts.push(sample.rtt_ms || 0);
+                node.lastRTTMs = sample.rtt_ms || 0;
+            }
+            if (!node.whois && whois) {
+                node.whois = whois;
+            }
+            const round = sampleRound(sample, sampleIndex);
+            if (!rounds.has(round)) {
+                rounds.set(round, []);
+            }
+            rounds.get(round).push({hop: hop.number, key});
+        });
+    });
+
+    rounds.forEach((items) => {
+        const path = [{hop: 0, key: source.key}, ...items.sort((a, b) => a.hop - b.hop)];
+        routePaths.push(path.map((item) => item.key));
+        path.forEach((item, index) => {
+            if (index === 0) {
+                return;
+            }
+            const previous = path[index - 1];
+            if (previous.key === item.key) {
+                return;
+            }
+            const edgeKey = `${previous.key}->${item.key}`;
+            const edge = edges.get(edgeKey) || {from: previous.key, to: item.key, count: 0};
+            edge.count += 1;
+            edges.set(edgeKey, edge);
+        });
+    });
+
+    assignRouteLayers(nodeMap, edges);
+    assignRouteLanes(nodeMap, routePaths);
+
+    const columns = new Map();
+    nodeMap.forEach((node) => {
+        if (!columns.has(node.layer)) {
+            columns.set(node.layer, []);
+        }
+        columns.get(node.layer).push(node);
+    });
+
+    const columnNumbers = [...columns.keys()].sort((a, b) => a - b);
+    const columnGap = 150;
+    const rowGap = 116;
+    const paddingX = 76;
+    const paddingY = 130;
+    const maxLane = Math.max(1, ...[...nodeMap.values()].map((node) => Math.abs(node.lane || 0)));
+    const width = Math.max(760, paddingX * 2 + (columnNumbers.length - 1) * columnGap);
+    const height = Math.max(390, paddingY * 2 + maxLane * rowGap * 2 + 42);
+    const centerY = height / 2;
+
+    columnNumbers.forEach((column, columnIndex) => {
+        const nodes = columns.get(column).sort((a, b) => minHop(a) - minHop(b) || a.title.localeCompare(b.title));
+        nodes.forEach((node, nodeIndex) => {
+            node.x = paddingX + columnIndex * columnGap;
+            node.y = centerY + (node.lane || 0) * rowGap + sameLaneOffset(nodes, node, nodeIndex);
+            finalizeRouteNode(node, chartConfig, colorMode);
+        });
+    });
+
+    const edgeList = [...edges.values()]
+        .filter((edge) => nodeMap.has(edge.from) && nodeMap.has(edge.to))
+        .map((edge) => {
+            const from = nodeMap.get(edge.from);
+            const to = nodeMap.get(edge.to);
+            return {
+                key: `${edge.from}->${edge.to}`,
+                path: routeEdgePath(from, to),
+                count: edge.count,
+            };
+        });
+
+    return {nodes: [...nodeMap.values()], edges: edgeList, width, height};
+}
+
+function routeEdgePath(from, to) {
+    const startX = from.x + 12;
+    const endX = to.x - 12;
+    if (Math.abs(from.y - to.y) < 2) {
+        return `M ${startX} ${from.y} H ${endX}`;
+    }
+
+    const midX = (startX + endX) / 2;
+    return `M ${startX} ${from.y} C ${midX} ${from.y}, ${midX} ${to.y}, ${endX} ${to.y}`;
+}
+
+function sampleRound(sample, fallbackIndex) {
+    return sample?.round || fallbackIndex + 1;
+}
+
+function primaryRouteIP(hop, samples) {
+    if (hop?.ip) {
+        return hop.ip;
+    }
+
+    const counts = new Map();
+    (samples || []).forEach((sample) => {
+        if (!sample.ip) {
+            return;
+        }
+        counts.set(sample.ip, (counts.get(sample.ip) || 0) + 1);
+    });
+
+    let primary = '';
+    let max = 0;
+    counts.forEach((count, ip) => {
+        if (count > max) {
+            primary = ip;
+            max = count;
+        }
+    });
+
+    return primary;
+}
+
+function routeSampleIP(hop, sample, primaryIP) {
+    if (sample?.ip) {
+        return sample.ip;
+    }
+
+    return primaryIP || hop?.ip || '';
+}
+
+function makeRouteNode(key, hop, title, label) {
+    return {
+        key,
+        hop,
+        hopLabel: hop === 0 ? 'Origem' : hop,
+        hops: new Set(hop > 0 ? [hop] : []),
+        kind: '',
+        layer: hop,
+        title,
+        label,
+        ip: '',
+        hostname: '',
+        whois: null,
+        sent: 0,
+        received: 0,
+        loss: 0,
+        lastRTTMs: 0,
+        bestRTTMs: 0,
+        worstRTTMs: 0,
+        avgRTTMs: 0,
+        rtts: [],
+        color: '#9aa6b2',
+    };
+}
+
+function finalizeRouteNode(node, chartConfig, colorMode) {
+    node.hopLabel = routeHopLabel(node);
+    node.loss = node.sent > 0 ? ((node.sent - node.received) / node.sent) * 100 : 0;
+    if (node.rtts.length > 0) {
+        node.bestRTTMs = Math.min(...node.rtts);
+        node.worstRTTMs = Math.max(...node.rtts);
+        node.avgRTTMs = node.rtts.reduce((total, value) => total + value, 0) / node.rtts.length;
+    }
+
+    if (node.kind === 'source') {
+        return;
+    }
+    if (node.received === 0) {
+        node.color = '#9aa6b2';
+        return;
+    }
+    if (colorMode === 'latency') {
+        node.color = latencyColor(node.avgRTTMs, chartConfig.warnMs, chartConfig.redMs);
+        return;
+    }
+
+    node.color = lossColor(node.loss);
+}
+
+function routeNodeKey(ip, hop) {
+    if (ip) {
+        return `ip:${ip}`;
+    }
+
+    return `no-response:${hop}`;
+}
+
+function assignRouteLayers(nodeMap, edges) {
+    const incoming = new Map();
+    const outgoing = new Map();
+
+    nodeMap.forEach((node) => {
+        incoming.set(node.key, 0);
+        outgoing.set(node.key, []);
+        node.layer = node.kind === 'source' ? 0 : Math.max(1, minHop(node));
+    });
+
+    edges.forEach((edge) => {
+        if (!nodeMap.has(edge.from) || !nodeMap.has(edge.to)) {
+            return;
+        }
+        outgoing.get(edge.from).push(edge.to);
+        incoming.set(edge.to, (incoming.get(edge.to) || 0) + 1);
+    });
+
+    const queue = [];
+    incoming.forEach((count, key) => {
+        if (count === 0) {
+            queue.push(key);
+        }
+    });
+
+    while (queue.length > 0) {
+        const key = queue.shift();
+        const node = nodeMap.get(key);
+        (outgoing.get(key) || []).forEach((nextKey) => {
+            const next = nodeMap.get(nextKey);
+            if (node && next) {
+                next.layer = Math.max(next.layer, node.layer + 1);
+            }
+            incoming.set(nextKey, incoming.get(nextKey) - 1);
+            if (incoming.get(nextKey) === 0) {
+                queue.push(nextKey);
+            }
+        });
+    }
+}
+
+function assignRouteLanes(nodeMap, routePaths) {
+    const uniquePaths = uniqueRoutePaths(routePaths);
+    if (uniquePaths.length <= 1) {
+        nodeMap.forEach((node) => {
+            node.lane = 0;
+        });
+        return;
+    }
+
+    const laneSumByKey = new Map();
+    const laneCountByKey = new Map();
+
+    uniquePaths.forEach((path, pathIndex) => {
+        const lane = routeLaneValue(pathIndex, uniquePaths.length);
+        new Set(path).forEach((key) => {
+            laneSumByKey.set(key, (laneSumByKey.get(key) || 0) + lane);
+            laneCountByKey.set(key, (laneCountByKey.get(key) || 0) + 1);
+        });
+    });
+
+    nodeMap.forEach((node) => {
+        if (node.kind === 'source') {
+            node.lane = 0;
+            return;
+        }
+
+        const laneCount = laneCountByKey.get(node.key) || 0;
+        const laneSum = laneSumByKey.get(node.key) || 0;
+        node.lane = laneCount > 0 ? laneSum / laneCount : 0;
+    });
+}
+
+function uniqueRoutePaths(routePaths) {
+    const seen = new Set();
+    const candidates = [];
+
+    routePaths.forEach((path) => {
+        const compactPath = path.filter(Boolean);
+        if (compactPath.length < 2) {
+            return;
+        }
+        const key = compactPath.join('>');
+        if (seen.has(key)) {
+            return;
+        }
+        seen.add(key);
+        candidates.push(compactPath);
+    });
+
+    const sorted = candidates.sort((a, b) => b.length - a.length || a.join('>').localeCompare(b.join('>')));
+    return sorted.filter((path, index) => !sorted.some((otherPath, otherIndex) => otherIndex < index && isRoutePrefix(path, otherPath)));
+}
+
+function isRoutePrefix(path, otherPath) {
+    if (path.length >= otherPath.length) {
+        return false;
+    }
+
+    return path.every((key, index) => otherPath[index] === key);
+}
+
+function routeLaneValue(index, total) {
+    if (total <= 1) {
+        return 0;
+    }
+
+    const distance = Math.floor(index / 2) + 1;
+    return index % 2 === 0 ? -distance : distance;
+}
+
+function sameLaneOffset(nodes, node, nodeIndex) {
+    const sameLaneNodes = nodes.filter((candidate) => Math.abs((candidate.lane || 0) - (node.lane || 0)) < 0.05);
+    if (sameLaneNodes.length <= 1) {
+        return 0;
+    }
+
+    const sameLaneIndex = sameLaneNodes.findIndex((candidate) => candidate.key === node.key);
+    return (sameLaneIndex - (sameLaneNodes.length - 1) / 2) * 28 + (nodeIndex * 0);
+}
+
+function minHop(node) {
+    if (!node?.hops || node.hops.size === 0) {
+        return node?.hop || 0;
+    }
+
+    return Math.min(...node.hops);
+}
+
+function routeHopLabel(node) {
+    if (node.kind === 'source') {
+        return 'Origem';
+    }
+    if (!node.hops || node.hops.size === 0) {
+        return node.hop;
+    }
+
+    return [...node.hops].sort((a, b) => a - b).join(', ');
+}
+
+function nodeLabelLines(node, labels, position) {
+    if (position === 'bottom') {
+        const lines = [];
+        if (node.kind === 'source') {
+            lines.push('Inicio');
+            return lines;
+        }
+        if (node.kind === 'target') {
+            lines.push('Fim');
+            if (labels?.hop) {
+                lines.push(`Hop ${node.hopLabel}`);
+            }
+        } else if (labels?.hop) {
+            lines.push(`Hop ${node.hopLabel}`);
+        }
+
+        if (labels?.loss) {
+            lines.push(`Perda ${node.loss.toFixed(1)}%`);
+        }
+        if (labels?.latency) {
+            lines.push(`Lat ${node.lastRTTMs}/${node.bestRTTMs}/${node.worstRTTMs}ms`);
+        }
+        if (labels?.avg) {
+            lines.push(`Avg ${node.avgRTTMs.toFixed(1)}ms`);
+        }
+
+        return lines;
+    }
+
+    const lines = [];
+    if (labels?.ip && node.ip) {
+        lines.push(truncateNodeLabel(node.ip));
+    }
+    if (labels?.hostname && node.hostname && node.hostname !== node.ip) {
+        lines.push(truncateNodeLabel(node.hostname));
+    }
+    return lines;
+}
+
+function truncateNodeLabel(value) {
+    if (!value) {
+        return '';
+    }
+    const text = String(value);
+    return text.length > 28 ? `${text.slice(0, 25)}...` : text;
+}
+
+function buildLegacySamples(hop) {
+    return (hop.rtt_ms || []).map((rtt) => ({
+        ip: hop.ip,
+        hostname: hop.hostname,
+        whois: hop.whois,
+        rtt_ms: rtt,
+        success: true,
+    }));
+}
+
+function lossColor(loss) {
+    if (loss <= 0) {
+        return '#2fb36d';
+    }
+    if (loss >= 100) {
+        return '#d64545';
+    }
+
+    const ratio = loss / 100;
+    const r = Math.round(47 + (214 - 47) * ratio);
+    const g = Math.round(179 + (69 - 179) * ratio);
+    const b = Math.round(109 + (69 - 109) * ratio);
+    return `rgb(${r}, ${g}, ${b})`;
+}
+
+function latencyColor(value, warnMs, redMs) {
+    const warn = Math.max(1, Number(warnMs) || 30);
+    const red = Math.max(warn + 1, Number(redMs) || 50);
+    if (value < warn) {
+        return '#2fb36d';
+    }
+    if (value >= red) {
+        return '#d64545';
+    }
+
+    return '#d5a72f';
 }
 
 function WhoisView({result, onCopy}) {
@@ -803,7 +1497,7 @@ function buildExportPayload(mode, result) {
 
 function formatTextExport(payload) {
     const lines = [
-        `L1 GoMTR export`,
+        `GoMTR - L1 Sistemas export`,
         `Tipo: ${payload.type}`,
         `Exportado em: ${payload.exportedAt}`,
         '',
@@ -865,6 +1559,44 @@ function formatTextExport(payload) {
     });
 
     return lines.join('\n');
+}
+
+function formatRouteMapExport(svgMarkup, textExport) {
+    return `<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>GoMTR - L1 Sistemas - Mapa da rota</title>
+<style>
+    :root { color: #111827; background: #ffffff; font-family: Arial, sans-serif; }
+    body { margin: 24px; }
+    h1 { margin: 0 0 16px; font-size: 20px; }
+    .map { padding: 16px; border: 1px solid #d7dde3; border-radius: 8px; overflow: auto; }
+    svg { display: block; min-width: 100%; height: auto; }
+    .route-edge { fill: none; stroke: #7f8c99; stroke-width: 5; stroke-linecap: round; opacity: 0.68; }
+    .route-node { stroke: #ffffff; stroke-width: 2; filter: drop-shadow(0 1px 1px rgba(23, 31, 39, 0.18)); }
+    .route-node-source { stroke: #ffffff; stroke-width: 2; }
+    .route-node-target-ring { stroke: #2d7fd3; stroke-width: 3; filter: drop-shadow(0 1px 1px rgba(23, 31, 39, 0.18)); }
+    .route-node-label { fill: #4e5964; font-size: 11px; font-weight: 700; pointer-events: none; }
+    .route-node-label-top { fill: #66717d; font-size: 10px; font-weight: 600; }
+    pre { margin-top: 22px; padding: 16px; border: 1px solid #d7dde3; border-radius: 8px; white-space: pre-wrap; font: 13px/1.35 Consolas, "Courier New", monospace; }
+</style>
+</head>
+<body>
+<h1>GoMTR - L1 Sistemas - Mapa da rota</h1>
+<div class="map">${svgMarkup}</div>
+<pre>${escapeHtml(textExport)}</pre>
+</body>
+</html>`;
+}
+
+function escapeHtml(value) {
+    return String(value)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
 }
 
 function formatColumns(values, widths) {

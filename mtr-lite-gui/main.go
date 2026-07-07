@@ -17,7 +17,7 @@ func main() {
 
 	// Create application with options
 	err := wails.Run(&options.App{
-		Title:  "L1 GoMTR",
+		Title:  "GoMTR - L1 Sistemas",
 		Width:  980,
 		Height: 560,
 		AssetServer: &assetserver.Options{

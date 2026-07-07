@@ -12,7 +12,7 @@ desktop.ini
 *.prof
 coverage.out
 bin/
-build/
+/build/
 .gocache/
 .gotmp/
 

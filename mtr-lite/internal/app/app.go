@@ -201,7 +201,7 @@ func RunMTR(opts Options) (MTRSummary, error) {
 				acc = &mtrAccumulator{number: hop.Number}
 				stats[hop.Number] = acc
 			}
-			acc.addHop(hop, opts.PTR, opts.Whois, opts.WhoisServer)
+			acc.addHop(hop, round+1, opts.PTR, opts.Whois, opts.WhoisServer)
 
 			if opts.OnMTR != nil {
 				opts.OnMTR(buildMTRSummary(opts.Target, ip.String(), stats))
@@ -395,7 +395,10 @@ type mtrAccumulator struct {
 	samples  []MTRSample
 }
 
-func (acc *mtrAccumulator) addHop(hop traceroute.Hop, resolvePTR bool, lookupWhoisInfo bool, whoisServer string) {
+func (acc *mtrAccumulator) addHop(hop traceroute.Hop, round int, resolvePTR bool, lookupWhoisInfo bool, whoisServer string) {
+	sampleIP := ""
+	sampleHostname := ""
+	var sampleWhois *WhoisInfo
 	if hop.Address != nil && acc.ip == "" {
 		acc.ip = hop.Address.String()
 		if resolvePTR {
@@ -403,11 +406,32 @@ func (acc *mtrAccumulator) addHop(hop traceroute.Hop, resolvePTR bool, lookupWho
 		}
 		acc.whois = lookupWhois(hop.Address, lookupWhoisInfo, whoisServer)
 	}
+	if hop.Address != nil {
+		sampleIP = hop.Address.String()
+		if resolvePTR {
+			if sampleIP == acc.ip {
+				sampleHostname = acc.hostname
+			} else {
+				sampleHostname = dns.LookupPTR(hop.Address)
+			}
+		}
+		if lookupWhoisInfo {
+			if sampleIP == acc.ip {
+				sampleWhois = acc.whois
+			} else {
+				sampleWhois = lookupWhois(hop.Address, true, whoisServer)
+			}
+		}
+	}
 
 	for _, probe := range hop.Probes {
 		acc.sent++
 		if !probe.Success {
 			acc.samples = append(acc.samples, MTRSample{
+				IP:       sampleIP,
+				Hostname: sampleHostname,
+				Whois:    sampleWhois,
+				Round:    round,
 				Success:  false,
 				ErrorMsg: probe.ErrorMsg,
 			})
@@ -418,8 +442,12 @@ func (acc *mtrAccumulator) addHop(hop traceroute.Hop, resolvePTR bool, lookupWho
 		rttMs := probe.RTT.Milliseconds()
 		acc.rtts = append(acc.rtts, rttMs)
 		acc.samples = append(acc.samples, MTRSample{
-			RTTMs:   rttMs,
-			Success: true,
+			IP:       sampleIP,
+			Hostname: sampleHostname,
+			Whois:    sampleWhois,
+			Round:    round,
+			RTTMs:    rttMs,
+			Success:  true,
 		})
 	}
 }
