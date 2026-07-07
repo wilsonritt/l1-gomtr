@@ -185,6 +185,42 @@ $env:GOOS=""; $env:GOARCH=""
 
 The GUI is a native desktop app and is best built on the target OS because Wails depends on native WebView/WebKit toolchains.
 
+## GitHub Actions Builds
+
+This repository includes a GitHub Actions workflow at:
+
+```text
+.github/workflows/build.yml
+```
+
+It runs automatically on every push to `main` and can also be started manually from the GitHub Actions tab with `workflow_dispatch`.
+
+The workflow builds the GUI on native runners and publishes a downloadable artifact named `l1-gomtr-build`. Inside that artifact there is a `build/` folder with:
+
+```text
+l1-gomtr-win64.exe
+l1-gomtr-win32.exe
+l1-gomtr-linux-amd64
+l1-gomtr-macos-universal.zip
+```
+
+The macOS artifact is zipped because macOS apps are `.app` bundles, which are directories.
+
+To download:
+
+1. Open the repository on GitHub.
+2. Go to **Actions**.
+3. Open the latest successful **Build L1 GoMTR** run.
+4. Download the `l1-gomtr-build` artifact.
+
+Notes:
+
+- Windows users normally only need the `.exe`.
+- Linux users may need to make the file executable with `chmod +x l1-gomtr-linux-amd64`.
+- macOS users need to unzip `l1-gomtr-macos-universal.zip`.
+- The macOS app is not signed/notarized by default, so Gatekeeper may warn on first open.
+- The root `build/` folder is ignored by Git because it is generated output.
+
 ## Project Layout
 
 ```text

@@ -1,0 +1,231 @@
+name: Build L1 GoMTR
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.26.4"
+  NODE_VERSION: "22"
+  WAILS_VERSION: "v2.13.0"
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: |
+            mtr-lite/go.sum
+            mtr-lite-gui/go.sum
+
+      - name: Test CLI module
+        working-directory: mtr-lite
+        run: go test ./...
+
+      - name: Test GUI module
+        working-directory: mtr-lite-gui
+        run: go test ./...
+
+  build-windows:
+    name: Build Windows ${{ matrix.name }}
+    runs-on: windows-latest
+    needs: test
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows/amd64
+            name: win64
+            output: l1-gomtr-win64.exe
+          - platform: windows/386
+            name: win32
+            output: l1-gomtr-win32.exe
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: |
+            mtr-lite/go.sum
+            mtr-lite-gui/go.sum
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: mtr-lite-gui/frontend/package-lock.json
+
+      - name: Install Wails
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@${{ env.WAILS_VERSION }}
+
+      - name: Install frontend dependencies
+        working-directory: mtr-lite-gui/frontend
+        run: npm ci
+
+      - name: Build
+        working-directory: mtr-lite-gui
+        run: wails build -clean -platform ${{ matrix.platform }} -o ${{ matrix.output }}
+
+      - name: Stage artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          Copy-Item -LiteralPath "mtr-lite-gui/build/bin/${{ matrix.output }}" -Destination "build/${{ matrix.output }}" -Force
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: l1-gomtr-${{ matrix.name }}
+          path: build/${{ matrix.output }}
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux amd64
+    runs-on: ubuntu-22.04
+    needs: test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Wails Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.0-dev
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: |
+            mtr-lite/go.sum
+            mtr-lite-gui/go.sum
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: mtr-lite-gui/frontend/package-lock.json
+
+      - name: Install Wails
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@${{ env.WAILS_VERSION }}
+
+      - name: Install frontend dependencies
+        working-directory: mtr-lite-gui/frontend
+        run: npm ci
+
+      - name: Build
+        working-directory: mtr-lite-gui
+        run: wails build -clean -platform linux/amd64 -o l1-gomtr-linux-amd64
+
+      - name: Stage artifact
+        run: |
+          mkdir -p build
+          cp mtr-lite-gui/build/bin/l1-gomtr-linux-amd64 build/l1-gomtr-linux-amd64
+          chmod +x build/l1-gomtr-linux-amd64
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: l1-gomtr-linux-amd64
+          path: build/l1-gomtr-linux-amd64
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS universal
+    runs-on: macos-latest
+    needs: test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: |
+            mtr-lite/go.sum
+            mtr-lite-gui/go.sum
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: mtr-lite-gui/frontend/package-lock.json
+
+      - name: Install Wails
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@${{ env.WAILS_VERSION }}
+
+      - name: Install frontend dependencies
+        working-directory: mtr-lite-gui/frontend
+        run: npm ci
+
+      - name: Build
+        working-directory: mtr-lite-gui
+        run: wails build -clean -platform darwin/universal -o l1-gomtr-macos
+
+      - name: Stage artifact
+        run: |
+          mkdir -p build
+          if [ -d "mtr-lite-gui/build/bin/l1-gomtr-macos.app" ]; then
+            ditto -c -k --sequesterRsrc --keepParent "mtr-lite-gui/build/bin/l1-gomtr-macos.app" "build/l1-gomtr-macos-universal.zip"
+          elif [ -d "mtr-lite-gui/build/bin/L1 GoMTR.app" ]; then
+            ditto -c -k --sequesterRsrc --keepParent "mtr-lite-gui/build/bin/L1 GoMTR.app" "build/l1-gomtr-macos-universal.zip"
+          else
+            find mtr-lite-gui/build/bin -maxdepth 2 -type f -o -type d
+            exit 1
+          fi
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: l1-gomtr-macos-universal
+          path: build/l1-gomtr-macos-universal.zip
+          if-no-files-found: error
+
+  package:
+    name: Package build folder
+    runs-on: ubuntu-22.04
+    needs:
+      - build-windows
+      - build-linux
+      - build-macos
+
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: build
+          merge-multiple: true
+
+      - name: List build folder
+        run: find build -maxdepth 1 -type f -print -exec ls -lh {} \;
+
+      - name: Upload ./build folder
+        uses: actions/upload-artifact@v4
+        with:
+          name: l1-gomtr-build
+          path: build/
+          if-no-files-found: error
