@@ -274,6 +274,25 @@ button:disabled {
     background: #c43f3f;
     color: #ffffff;
     font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+}
+
+.button-spinner {
+    width: 14px;
+    height: 14px;
+    border: 2px solid rgba(255, 255, 255, 0.42);
+    border-top-color: #ffffff;
+    border-radius: 50%;
+    animation: button-spin 0.75s linear infinite;
+}
+
+@keyframes button-spin {
+    to {
+        transform: rotate(360deg);
+    }
 }
 
 .export-group {
@@ -325,6 +344,20 @@ button:disabled {
 
 .number-field input {
     width: 100%;
+}
+
+.number-field.invalid span {
+    color: #b42318;
+}
+
+.number-field.invalid input {
+    border-color: #d92d20;
+    background: #fff4f2;
+    color: #7a271a;
+}
+
+.number-field.invalid input:focus {
+    outline-color: #d92d20;
 }
 
 .select-field {
@@ -472,6 +505,7 @@ button:disabled {
     margin-top: 14px;
     overflow-x: hidden;
     overflow-y: visible;
+    overflow-anchor: none;
 }
 
 .table-wrap {
@@ -525,6 +559,90 @@ button:disabled {
     margin-top: 12px;
 }
 
+.mtr-progress {
+    display: grid;
+    gap: 6px;
+    margin-top: 12px;
+    padding: 8px 10px;
+    border: 1px solid #d7dde3;
+    border-radius: 6px;
+    background: #ffffff;
+}
+
+.mtr-progress-text {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    color: #596571;
+    font-size: 12px;
+}
+
+.mtr-progress-text strong {
+    color: #4e5964;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.mtr-progress-track {
+    height: 4px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: #e6ebf0;
+}
+
+.mtr-progress-fill {
+    height: 100%;
+    min-width: 8px;
+    border-radius: inherit;
+    background: #2f7dd3;
+    transition: width 160ms ease-out, background 160ms ease-out;
+}
+
+.mtr-progress.waiting .mtr-progress-fill {
+    background-image: linear-gradient(90deg, #2f7dd3 0%, #66a6ee 50%, #2f7dd3 100%);
+    background-size: 180% 100%;
+    animation: progress-shimmer 900ms linear infinite;
+}
+
+.mtr-progress.timeout .mtr-progress-fill {
+    background: #d5a72f;
+}
+
+@keyframes progress-shimmer {
+    from {
+        background-position: 180% 0;
+    }
+
+    to {
+        background-position: 0 0;
+    }
+}
+
+.route-selector-toolbar {
+    max-width: 100%;
+    overflow: hidden;
+    margin-bottom: 10px;
+}
+
+.route-selector {
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    flex-wrap: nowrap;
+    scrollbar-width: thin;
+}
+
+.route-selector button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+.mtr-view-toolbar + .route-node-view,
+.mtr-view-toolbar + .hop-charts {
+    margin-top: 10px;
+}
+
 .hop-chart {
     padding: 9px 10px;
     border: 1px solid #d7dde3;
@@ -567,6 +685,7 @@ button:disabled {
     border: 1px solid #d7dde3;
     border-radius: 6px;
     background: #ffffff;
+    overflow-anchor: none;
 }
 
 .route-node-zoom {
@@ -851,6 +970,16 @@ button:disabled {
     background: #2a3139;
 }
 
+.dark .number-field.invalid span {
+    color: #ffb4ab;
+}
+
+.dark .number-field.invalid input {
+    border-color: #f04438;
+    background: #3a2020;
+    color: #ffd8d3;
+}
+
 .dark button,
 .dark .segmented,
 .dark .toggle-check span,
@@ -911,6 +1040,7 @@ button:disabled {
 .dark .chart-panel,
 .dark .hop-chart,
 .dark .route-node-view,
+.dark .mtr-progress,
 .dark .metric,
 .dark .whois-inline-card,
 .dark .whois-raw-panel {
@@ -990,6 +1120,15 @@ button:disabled {
 
 .dark .route-node-target-ring {
     stroke: #66a6ee;
+}
+
+.dark .mtr-progress-text,
+.dark .mtr-progress-text strong {
+    color: #a8b3bf;
+}
+
+.dark .mtr-progress-track {
+    background: #151a20;
 }
 
 .scale-label,

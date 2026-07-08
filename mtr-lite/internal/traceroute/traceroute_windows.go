@@ -6,11 +6,162 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net"
+	"sort"
+	"sync"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+func runParallel(opts Options) ([]Hop, error) {
+	if opts.Target.To4() != nil {
+		return runIPv4Parallel(opts)
+	}
+
+	return runIPv6Parallel(opts)
+}
+
+func runIPv4Parallel(opts Options) ([]Hop, error) {
+	ip4 := opts.Target.To4()
+	if ip4 == nil {
+		return nil, fmt.Errorf("target IPv4 invalido")
+	}
+
+	hops := make([]Hop, opts.MaxHops)
+	var wg sync.WaitGroup
+
+	for ttl := 1; ttl <= opts.MaxHops; ttl++ {
+		if opts.OnHopStart != nil {
+			opts.OnHopStart(ttl)
+		}
+
+		wg.Add(1)
+		go func(ttl int) {
+			defer wg.Done()
+
+			handle, _, err := procIcmpCreateFile.Call()
+			if handle == uintptr(windows.InvalidHandle) {
+				hops[ttl-1] = Hop{
+					Number:   ttl,
+					Probes:   []Probe{{Success: false, ErrorMsg: err.Error()}},
+					ErrorMsg: err.Error(),
+				}
+				return
+			}
+			defer procIcmpCloseHandle.Call(handle)
+
+			hop := Hop{Number: ttl}
+			for probe := 1; probe <= opts.Probes; probe++ {
+				result, address, reached := sendWindowsICMPProbe(handle, ip4, ttl, opts.Timeout)
+				hop.Probes = append(hop.Probes, result)
+
+				if address != nil && hop.Address == nil {
+					hop.Address = address
+				}
+				if result.Success {
+					hop.Success = true
+				}
+				if reached {
+					hop.Reached = true
+				}
+			}
+
+			hops[ttl-1] = hop
+			if opts.OnHop != nil {
+				opts.OnHop(hop)
+			}
+		}(ttl)
+	}
+
+	wg.Wait()
+	return finalizeParallelHops(hops, opts.Target), nil
+}
+
+func runIPv6Parallel(opts Options) ([]Hop, error) {
+	ip16 := opts.Target.To16()
+	if ip16 == nil || opts.Target.To4() != nil {
+		return nil, fmt.Errorf("target IPv6 invalido")
+	}
+
+	var source windows.RawSockaddrInet6
+	source.Family = windows.AF_INET6
+
+	var destination windows.RawSockaddrInet6
+	destination.Family = windows.AF_INET6
+	copy(destination.Addr[:], ip16)
+
+	hops := make([]Hop, opts.MaxHops)
+	var wg sync.WaitGroup
+
+	for ttl := 1; ttl <= opts.MaxHops; ttl++ {
+		if opts.OnHopStart != nil {
+			opts.OnHopStart(ttl)
+		}
+
+		wg.Add(1)
+		go func(ttl int) {
+			defer wg.Done()
+
+			handle, _, err := procIcmp6CreateFile.Call()
+			if handle == uintptr(windows.InvalidHandle) {
+				hops[ttl-1] = Hop{
+					Number:   ttl,
+					Probes:   []Probe{{Success: false, ErrorMsg: err.Error()}},
+					ErrorMsg: err.Error(),
+				}
+				return
+			}
+			defer procIcmpCloseHandle.Call(handle)
+
+			hop := Hop{Number: ttl}
+			for probe := 1; probe <= opts.Probes; probe++ {
+				result, address, reached := sendWindowsICMPv6Probe(handle, &source, &destination, ttl, opts.Timeout)
+				hop.Probes = append(hop.Probes, result)
+
+				if address != nil && hop.Address == nil {
+					hop.Address = address
+				}
+				if result.Success {
+					hop.Success = true
+				}
+				if reached {
+					hop.Reached = true
+				}
+			}
+
+			hops[ttl-1] = hop
+			if opts.OnHop != nil {
+				opts.OnHop(hop)
+			}
+		}(ttl)
+	}
+
+	wg.Wait()
+	return finalizeParallelHops(hops, opts.Target), nil
+}
+
+func finalizeParallelHops(hops []Hop, target net.IP) []Hop {
+	sort.Slice(hops, func(i, j int) bool {
+		return hops[i].Number < hops[j].Number
+	})
+
+	final := make([]Hop, 0, len(hops))
+	for _, hop := range hops {
+		if hop.Number == 0 {
+			continue
+		}
+		if hop.Address != nil && target != nil && hop.Address.Equal(target) {
+			hop.Reached = true
+		}
+		final = append(final, hop)
+		if hop.Reached {
+			break
+		}
+	}
+
+	return final
+}
 
 const (
 	ipSuccess           = 0
@@ -68,6 +219,9 @@ func runIPv4Native(opts Options) ([]Hop, error) {
 		if isCancelled(opts.Cancel) {
 			break
 		}
+		if opts.OnHopStart != nil {
+			opts.OnHopStart(ttl)
+		}
 
 		hop := Hop{Number: ttl}
 
@@ -91,6 +245,9 @@ func runIPv4Native(opts Options) ([]Hop, error) {
 		}
 
 		hops = append(hops, hop)
+		if opts.OnHop != nil {
+			opts.OnHop(hop)
+		}
 		if hop.Reached {
 			break
 		}
@@ -170,6 +327,9 @@ func runIPv6Native(opts Options) ([]Hop, error) {
 		if isCancelled(opts.Cancel) {
 			break
 		}
+		if opts.OnHopStart != nil {
+			opts.OnHopStart(ttl)
+		}
 
 		hop := Hop{Number: ttl}
 		for probe := 1; probe <= opts.Probes; probe++ {
@@ -192,6 +352,9 @@ func runIPv6Native(opts Options) ([]Hop, error) {
 		}
 
 		hops = append(hops, hop)
+		if opts.OnHop != nil {
+			opts.OnHop(hop)
+		}
 		if hop.Reached {
 			break
 		}

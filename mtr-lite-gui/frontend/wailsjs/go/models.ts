@@ -29,6 +29,7 @@ export namespace app {
 	    hostname?: string;
 	    whois?: WhoisInfo;
 	    round: number;
+	    time?: string;
 	    rtt_ms: number;
 	    success: boolean;
 	    error_msg?: string;
@@ -43,6 +44,7 @@ export namespace app {
 	        this.hostname = source["hostname"];
 	        this.whois = this.convertValues(source["whois"], WhoisInfo);
 	        this.round = source["round"];
+	        this.time = source["time"];
 	        this.rtt_ms = source["rtt_ms"];
 	        this.success = source["success"];
 	        this.error_msg = source["error_msg"];
@@ -81,6 +83,7 @@ export namespace app {
 	    rtt_ms?: number[];
 	    samples?: MTRSample[];
 	    whois?: WhoisInfo;
+	    active: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new MTRHopStats(source);
@@ -102,6 +105,45 @@ export namespace app {
 	        this.rtt_ms = source["rtt_ms"];
 	        this.samples = this.convertValues(source["samples"], MTRSample);
 	        this.whois = this.convertValues(source["whois"], WhoisInfo);
+	        this.active = source["active"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class MTRRouteInfo {
+	    id: number;
+	    first_round: number;
+	    last_round: number;
+	    current: boolean;
+	    hops: MTRHopStats[];
+	
+	    static createFrom(source: any = {}) {
+	        return new MTRRouteInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.first_round = source["first_round"];
+	        this.last_round = source["last_round"];
+	        this.current = source["current"];
+	        this.hops = this.convertValues(source["hops"], MTRHopStats);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -127,6 +169,8 @@ export namespace app {
 	    target: string;
 	    ip: string;
 	    hops: MTRHopStats[];
+	    current_hops?: MTRHopStats[];
+	    routes?: MTRRouteInfo[];
 	
 	    static createFrom(source: any = {}) {
 	        return new MTRSummary(source);
@@ -137,6 +181,8 @@ export namespace app {
 	        this.target = source["target"];
 	        this.ip = source["ip"];
 	        this.hops = this.convertValues(source["hops"], MTRHopStats);
+	        this.current_hops = this.convertValues(source["current_hops"], MTRHopStats);
+	        this.routes = this.convertValues(source["routes"], MTRRouteInfo);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -354,6 +400,7 @@ export namespace main {
 	    count: number;
 	    continuous: boolean;
 	    intervalMs: number;
+	    timeoutMs: number;
 	    ipv4Only: boolean;
 	    ipv6Only: boolean;
 	    ptr: boolean;
@@ -372,6 +419,7 @@ export namespace main {
 	        this.count = source["count"];
 	        this.continuous = source["continuous"];
 	        this.intervalMs = source["intervalMs"];
+	        this.timeoutMs = source["timeoutMs"];
 	        this.ipv4Only = source["ipv4Only"];
 	        this.ipv6Only = source["ipv6Only"];
 	        this.ptr = source["ptr"];

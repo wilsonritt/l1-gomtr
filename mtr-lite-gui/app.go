@@ -25,6 +25,7 @@ type Request struct {
 	Count       int    `json:"count"`
 	Continuous  bool   `json:"continuous"`
 	IntervalMs  int    `json:"intervalMs"`
+	TimeoutMs   int    `json:"timeoutMs"`
 	IPv4Only    bool   `json:"ipv4Only"`
 	IPv6Only    bool   `json:"ipv6Only"`
 	PTR         bool   `json:"ptr"`
@@ -90,6 +91,9 @@ func (a *App) RunMTR(req Request) (mtrapp.MTRSummary, error) {
 	opts.Cancel = ctx.Done()
 	opts.OnMTR = func(summary mtrapp.MTRSummary) {
 		runtime.EventsEmit(a.ctx, "mtr:summary", summary)
+	}
+	opts.OnMTRProgress = func(progress mtrapp.MTRProgress) {
+		runtime.EventsEmit(a.ctx, "mtr:progress", progress)
 	}
 
 	summary, err := mtrapp.RunMTR(opts)
@@ -192,6 +196,12 @@ func toOptions(req Request) mtrapp.Options {
 	if req.IntervalMs <= 0 {
 		req.IntervalMs = 1000
 	}
+	if req.TimeoutMs <= 0 {
+		req.TimeoutMs = 1000
+	}
+	if req.TimeoutMs > req.IntervalMs {
+		req.TimeoutMs = req.IntervalMs
+	}
 	if req.MaxHops <= 0 {
 		req.MaxHops = 30
 	}
@@ -207,6 +217,7 @@ func toOptions(req Request) mtrapp.Options {
 		MaxHops:     req.MaxHops,
 		Probes:      req.Probes,
 		Interval:    time.Duration(req.IntervalMs) * time.Millisecond,
+		Timeout:     time.Duration(req.TimeoutMs) * time.Millisecond,
 		PTR:         req.PTR,
 		Whois:       req.Whois,
 		WhoisServer: req.WhoisServer,

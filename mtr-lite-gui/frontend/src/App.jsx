@@ -17,6 +17,7 @@ const emptyState = {
     pingLines: [],
     pingSummary: null,
     mtrSummary: null,
+    mtrProgress: null,
     whoisSummary: null,
 };
 
@@ -26,13 +27,14 @@ function App() {
     const [count, setCount] = useState(4);
     const [continuous, setContinuous] = useState(true);
     const [intervalMs, setIntervalMs] = useState(1000);
+    const [timeoutMs, setTimeoutMs] = useState(1000);
     const [maxHops, setMaxHops] = useState(30);
     const [chartPointLimit, setChartPointLimit] = useState(60);
     const [warnMs, setWarnMs] = useState(30);
     const [redMs, setRedMs] = useState(50);
     const [chartMenuOpen, setChartMenuOpen] = useState(false);
     const [exportMenuOpen, setExportMenuOpen] = useState(false);
-    const [darkMode, setDarkMode] = useState(false);
+    const [darkMode, setDarkMode] = useState(true);
     const [probes] = useState(3);
     const [ipv4Only, setIPv4Only] = useState(false);
     const [ipv6Only, setIPv6Only] = useState(false);
@@ -45,6 +47,9 @@ function App() {
     const [mtrPointTimes, setMtrPointTimes] = useState({});
     const [pingWidths, setPingWidths] = useState([54, 420, 110, 260]);
     const [mtrWidths, setMtrWidths] = useState([48, 420, 78, 78, 86, 78, 78, 82, 86, 86]);
+    const intervalNumber = Number(intervalMs);
+    const timeoutNumber = Number(timeoutMs);
+    const timingInvalid = Number.isFinite(intervalNumber) && Number.isFinite(timeoutNumber) && timeoutNumber > intervalNumber;
 
     useEffect(() => {
         const handlers = [
@@ -54,14 +59,15 @@ function App() {
             EventsOn('mtr:summary', (summary) => {
                 setMtrPointTimes((currentTimes) => {
                     const enriched = attachMTRPointTimes(summary, currentTimes);
-                    setResult((current) => ({...current, mtrSummary: enriched.summary}));
+                    setResult((current) => ({...current, mtrSummary: mergeMTRSummary(current.mtrSummary, enriched.summary)}));
                     return enriched.times;
                 });
             }),
+            EventsOn('mtr:progress', (progress) => setResult((current) => ({...current, mtrProgress: progress}))),
             EventsOn('mtr:done', (summary) => {
                 setMtrPointTimes((currentTimes) => {
                     const enriched = attachMTRPointTimes(summary, currentTimes);
-                    setResult((current) => ({...current, mtrSummary: enriched.summary}));
+                    setResult((current) => ({...current, mtrSummary: mergeMTRSummary(current.mtrSummary, enriched.summary), mtrProgress: null}));
                     return enriched.times;
                 });
             }),
@@ -73,7 +79,7 @@ function App() {
                     off();
                 }
             });
-            ['ping:start', 'ping:line', 'ping:summary', 'mtr:summary', 'mtr:done'].forEach(EventsOff);
+            ['ping:start', 'ping:line', 'ping:summary', 'mtr:summary', 'mtr:progress', 'mtr:done'].forEach(EventsOff);
         };
     }, []);
 
@@ -120,6 +126,7 @@ function App() {
         count: continuous ? 0 : Number(count),
         continuous,
         intervalMs: Number(intervalMs),
+        timeoutMs: Number(timeoutMs),
         ipv4Only,
         ipv6Only,
         ptr,
@@ -127,7 +134,7 @@ function App() {
         whoisServer,
         maxHops: Number(maxHops),
         probes: Number(probes),
-    }), [target, count, continuous, intervalMs, ipv4Only, ipv6Only, ptr, whois, whoisServer, maxHops, probes]);
+    }), [target, count, continuous, intervalMs, timeoutMs, ipv4Only, ipv6Only, ptr, whois, whoisServer, maxHops, probes]);
 
     function showToast(message) {
         setToast({message, id: Date.now(), closing: false});
@@ -158,6 +165,10 @@ function App() {
             setResult({...emptyState, status: 'error', error: 'Informe um host ou IP.'});
             return;
         }
+        if (timingInvalid) {
+            setResult({...emptyState, status: 'error', error: 'O timeout precisa ser menor ou igual ao intervalo.'});
+            return;
+        }
 
         setResult({...emptyState, status: 'running'});
         setMtrPointTimes({});
@@ -179,7 +190,7 @@ function App() {
             const summary = await RunMTR(request);
             setMtrPointTimes((currentTimes) => {
                 const enriched = attachMTRPointTimes(summary, currentTimes);
-                setResult((current) => ({...current, status: 'done', mtrSummary: enriched.summary}));
+                setResult((current) => ({...current, status: 'done', mtrSummary: mergeMTRSummary(current.mtrSummary, enriched.summary)}));
                 return enriched.times;
             });
         } catch (error) {
@@ -204,7 +215,14 @@ function App() {
         }
 
         event.preventDefault();
-        if (running || result.status === 'stopping') {
+        if (result.status === 'stopping') {
+            return;
+        }
+        if (timingInvalid && !running) {
+            setResult({...emptyState, status: 'error', error: 'O timeout precisa ser menor ou igual ao intervalo.'});
+            return;
+        }
+        if (running) {
             stop();
             return;
         }
@@ -213,6 +231,29 @@ function App() {
     }
 
     async function exportResult(format) {
+        if (format === 'html') {
+            const payload = buildExportPayload('mtr', result);
+            if (!payload) {
+                setResult((current) => ({...current, error: 'Ainda nao ha mapa para exportar.'}));
+                return;
+            }
+
+            const svgMarkup = buildRouteMapSvgMarkup(
+                result.mtrSummary?.hops || [],
+                result.mtrSummary?.ip || '',
+                {chartPointLimit, warnMs, redMs},
+                'loss',
+                {ip: true, hostname: false, hop: true, loss: true, latency: true, avg: true},
+            );
+            const chartsMarkup = buildLatencyChartsExportMarkup(payload.summary?.hops || [], {warnMs, redMs});
+            const content = formatRouteMapExport(svgMarkup, formatTextExport(payload), chartsMarkup);
+            const path = await ExportResult('html', content);
+            if (path) {
+                showToast(`Exportado: ${path}`);
+            }
+            return;
+        }
+
         const payload = buildExportPayload(mode, result);
         if (!payload) {
             setResult((current) => ({...current, error: 'Ainda não há dados para exportar.'}));
@@ -233,7 +274,8 @@ function App() {
             return;
         }
 
-        const content = formatRouteMapExport(svgMarkup, formatTextExport(payload));
+        const chartsMarkup = buildLatencyChartsExportMarkup(payload.summary?.hops || [], {warnMs, redMs});
+        const content = formatRouteMapExport(svgMarkup, formatTextExport(payload), chartsMarkup);
         const path = await ExportResult('html', content);
         if (path) {
             showToast(`Exportado: ${path}`);
@@ -259,6 +301,14 @@ function App() {
 
         await ClipboardSetText(value);
         showToast(`Copiado: ${value}`);
+    }
+
+    function updateIntervalMs(value) {
+        setIntervalMs(value);
+    }
+
+    function updateTimeoutMs(value) {
+        setTimeoutMs(value);
     }
 
     function changeMode(nextMode) {
@@ -325,8 +375,14 @@ function App() {
                     ))}
                 </div>
 
-                <button className={running || result.status === 'stopping' ? 'stop-button' : 'run-button'} onClick={running || result.status === 'stopping' ? stop : run}>
-                    {running ? 'Parar' : result.status === 'stopping' ? 'Parando' : 'Iniciar'}
+                <button
+                    className={running || result.status === 'stopping' ? 'stop-button' : 'run-button'}
+                    onClick={running || result.status === 'stopping' ? stop : run}
+                    disabled={result.status === 'stopping' || (!running && timingInvalid)}
+                    title={timingInvalid && !running ? 'Timeout ms precisa ser menor ou igual ao Intervalo ms' : undefined}
+                >
+                    {result.status === 'stopping' && <span className="button-spinner" aria-hidden="true" />}
+                    {result.status === 'stopping' ? 'Parando' : running ? 'Parar' : 'Iniciar'}
                 </button>
                 <div className="menu-wrap">
                     <button className="icon-button" onClick={() => setChartMenuOpen((open) => !open)} title="Configurações do gráfico" aria-label="Configurações do gráfico">
@@ -349,6 +405,7 @@ function App() {
                         <div className="dropdown-panel export-panel">
                             <button onClick={() => { setExportMenuOpen(false); exportResult('txt'); }}>Exportar TXT</button>
                             <button onClick={() => { setExportMenuOpen(false); exportResult('json'); }}>Exportar JSON</button>
+                            <button onClick={() => { setExportMenuOpen(false); exportResult('html'); }}>Exportar HTML</button>
                             <button onClick={copyExportText}>Copiar TXT</button>
                         </div>
                     )}
@@ -365,7 +422,15 @@ function App() {
                     <span>Contínuo</span>
                 </label>
                 <NumberField label="Pacotes" value={count} min={1} onChange={setCount} disabled={continuous} />
-                <NumberField label="Intervalo ms" value={intervalMs} min={50} onChange={setIntervalMs} />
+                <NumberField label="Intervalo ms" value={intervalMs} min={1} onChange={updateIntervalMs} />
+                <NumberField
+                    label="Timeout ms"
+                    value={timeoutMs}
+                    min={1}
+                    onChange={updateTimeoutMs}
+                    invalid={timingInvalid}
+                    title="Timeout ms precisa ser menor ou igual ao Intervalo ms"
+                />
                 <NumberField label="Max hops" value={maxHops} min={1} onChange={setMaxHops} />
 
                 <div className="segmented small" aria-label="Familia IP">
@@ -408,15 +473,17 @@ function App() {
     );
 }
 
-function NumberField({label, value, onChange, min, disabled}) {
+function NumberField({label, value, onChange, min, max, disabled, invalid, title}) {
     return (
-        <label className="number-field">
+        <label className={`number-field ${invalid ? 'invalid' : ''}`} title={title}>
             <span>{label}</span>
             <input
                 type="number"
                 min={min}
+                max={max}
                 value={value}
                 disabled={disabled}
+                aria-invalid={invalid ? 'true' : undefined}
                 onChange={(event) => onChange(event.target.value)}
             />
         </label>
@@ -473,10 +540,27 @@ function PingView({result, widths, chartConfig, onResize, onCopy}) {
 }
 
 function MTRView({result, widths, chartConfig, onResize, onCopy, onExportRouteMap}) {
-    const hops = result.mtrSummary?.hops || [];
+    const routes = result.mtrSummary?.routes || [];
+    const [routeView, setRouteView] = useState('current');
+    const [mapRouteView, setMapRouteView] = useState('all');
     const [visualMode, setVisualMode] = useState('charts');
     const [nodeColorMode, setNodeColorMode] = useState('loss');
     const [nodeLabels, setNodeLabels] = useState({ip: true, hostname: false, hop: true, loss: false, latency: false, avg: false});
+    const currentRoute = routes.find((route) => route.current) || routes[routes.length - 1];
+    const liveHops = result.mtrSummary?.current_hops || [];
+    const resolveRouteHops = (view) => {
+        const selectedRoute = view.startsWith('route:')
+            ? routes.find((route) => String(route.id) === view.slice(6))
+            : null;
+        return selectedRoute?.hops
+            || (view === 'all' ? result.mtrSummary?.hops : currentRoute?.hops)
+            || (routes.length === 0 ? liveHops : [])
+            || [];
+    };
+    const baseHops = resolveRouteHops(routeView);
+    const hops = routeView === 'current' ? mergeLiveMTRHops(baseHops, liveHops) : baseHops;
+    const mapHops = resolveRouteHops(mapRouteView);
+    const progress = result.mtrProgress;
 
     function toggleNodeLabel(label) {
         setNodeLabels((current) => ({...current, [label]: !current[label]}));
@@ -484,6 +568,20 @@ function MTRView({result, widths, chartConfig, onResize, onCopy, onExportRouteMa
 
     return (
         <>
+            {progress && <MTRProgressBar progress={progress} />}
+            {routes.length > 0 && (
+                <div className="mtr-view-toolbar route-selector-toolbar">
+                    <div className="segmented small route-selector" aria-label="Sequencia da rota">
+                        <button className={routeView === 'current' ? 'active' : ''} onClick={() => setRouteView('current')}>Atual</button>
+                        <button className={routeView === 'all' ? 'active' : ''} onClick={() => setRouteView('all')}>Todas</button>
+                        {routes.map((route) => (
+                            <button key={route.id} className={routeView === `route:${route.id}` ? 'active' : ''} onClick={() => setRouteView(`route:${route.id}`)}>
+                                Rota {route.id}{route.current ? ' *' : ''}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            )}
             <div className="table-wrap">
                 <table style={{minWidth: `${sum(widths)}px`}}>
                     <colgroup>
@@ -535,6 +633,17 @@ function MTRView({result, widths, chartConfig, onResize, onCopy, onExportRouteMa
                             <button className={nodeLabels.latency ? 'active' : ''} onClick={() => toggleNodeLabel('latency')}>Lat.</button>
                             <button className={nodeLabels.avg ? 'active' : ''} onClick={() => toggleNodeLabel('avg')}>Avg</button>
                         </div>
+                        {routes.length > 0 && (
+                            <div className="segmented small route-selector" aria-label="Rotas exibidas no mapa">
+                                <button className={mapRouteView === 'all' ? 'active' : ''} onClick={() => setMapRouteView('all')}>Todas</button>
+                                <button className={mapRouteView === 'current' ? 'active' : ''} onClick={() => setMapRouteView('current')}>Atual</button>
+                                {routes.map((route) => (
+                                    <button key={route.id} className={mapRouteView === `route:${route.id}` ? 'active' : ''} onClick={() => setMapRouteView(`route:${route.id}`)}>
+                                        Rota {route.id}{route.current ? ' *' : ''}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
                     </>
                 )}
             </div>
@@ -555,9 +664,32 @@ function MTRView({result, widths, chartConfig, onResize, onCopy, onExportRouteMa
             )}
 
             {visualMode === 'nodes' && (
-                <RouteNodeView hops={hops} targetIP={result.mtrSummary?.ip || ''} colorMode={nodeColorMode} labels={nodeLabels} chartConfig={chartConfig} onCopy={onCopy} onExport={onExportRouteMap} />
+                <RouteNodeView hops={mapHops} targetIP={result.mtrSummary?.ip || ''} colorMode={nodeColorMode} labels={nodeLabels} chartConfig={chartConfig} onCopy={onCopy} onExport={onExportRouteMap} />
             )}
         </>
+    );
+}
+
+function MTRProgressBar({progress}) {
+    const maxHops = Math.max(1, progress.max_hops || 1);
+    const currentHop = clamp(progress.hop || 0, 0, maxHops);
+    const percent = progress.phase === 'round-done' ? 100 : (currentHop / maxHops) * 100;
+    const isWaiting = progress.phase === 'checking';
+    const isTimeout = progress.phase === 'timeout';
+    const label = progress.phase === 'round-done'
+        ? progress.message || `Rodada ${progress.round} concluida`
+        : `Rodada ${progress.round} · ${progress.message || `checando hop ${progress.hop}`}`;
+
+    return (
+        <div className={`mtr-progress ${isWaiting ? 'waiting' : ''} ${isTimeout ? 'timeout' : ''}`}>
+            <div className="mtr-progress-text">
+                <span>{label}</span>
+                {progress.hop > 0 && <strong>Hop {progress.hop}/{maxHops}</strong>}
+            </div>
+            <div className="mtr-progress-track">
+                <div className="mtr-progress-fill" style={{width: `${percent}%`}} />
+            </div>
+        </div>
     );
 }
 
@@ -580,13 +712,18 @@ function RouteNodeView({hops, targetIP, colorMode, labels, chartConfig, onCopy, 
     }
 
     function zoomWithWheel(event) {
-        if (!event.ctrlKey) {
-            return;
-        }
-
         event.preventDefault();
         event.stopPropagation();
         event.nativeEvent?.stopImmediatePropagation?.();
+
+        if (!event.ctrlKey) {
+            const scroll = scrollRef.current;
+            if (scroll) {
+                scroll.scrollLeft += Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+            }
+            return;
+        }
+
         changeZoom(event.deltaY < 0 ? 0.1 : -0.1);
     }
 
@@ -631,17 +768,12 @@ function RouteNodeView({hops, targetIP, colorMode, labels, chartConfig, onCopy, 
     }
 
     function exportMap() {
-        const svg = svgRef.current;
-        if (!svg) {
-            return;
-        }
-
-        const clone = svg.cloneNode(true);
-        clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-        clone.setAttribute('width', String(graph.width));
-        clone.setAttribute('height', String(graph.height));
-        clone.setAttribute('viewBox', `0 0 ${graph.width} ${graph.height}`);
-        onExport?.(new XMLSerializer().serializeToString(clone));
+        onExport?.(buildRouteMapSvgMarkup(hops, targetIP, chartConfig, colorMode, {
+            ...labels,
+            loss: true,
+            latency: true,
+            avg: true,
+        }));
     }
 
     function showTooltip(event, node) {
@@ -819,7 +951,7 @@ function buildRouteGraph(hops, targetIP, chartConfig, colorMode) {
 
     const columnNumbers = [...columns.keys()].sort((a, b) => a - b);
     const columnGap = 150;
-    const rowGap = 116;
+    const rowGap = 154;
     const paddingX = 76;
     const paddingY = 130;
     const maxLane = Math.max(1, ...[...nodeMap.values()].map((node) => Math.abs(node.lane || 0)));
@@ -1074,7 +1206,7 @@ function sameLaneOffset(nodes, node, nodeIndex) {
     }
 
     const sameLaneIndex = sameLaneNodes.findIndex((candidate) => candidate.key === node.key);
-    return (sameLaneIndex - (sameLaneNodes.length - 1) / 2) * 28 + (nodeIndex * 0);
+    return (sameLaneIndex - (sameLaneNodes.length - 1) / 2) * 42 + (nodeIndex * 0);
 }
 
 function minHop(node) {
@@ -1373,16 +1505,55 @@ function attachMTRPointTimes(summary, currentTimes) {
     const times = {...currentTimes};
     const enrichedSummary = {
         ...summary,
-        hops: (summary.hops || []).map((hop) => {
-            const values = hop.samples || hop.rtt_ms || [];
-            const previous = times[hop.number] || [];
-            const pointTimes = values.map((_, index) => previous[index] || now);
-            times[hop.number] = pointTimes;
-            return {...hop, point_times: pointTimes};
-        }),
+        hops: attachHopPointTimes(summary.hops || [], 'all', times, now),
+        current_hops: attachHopPointTimes(summary.current_hops || [], 'current', times, now),
+        routes: (summary.routes || []).map((route) => ({
+            ...route,
+            hops: attachHopPointTimes(route.hops || [], `route:${route.id}`, times, now),
+        })),
     };
 
     return {summary: enrichedSummary, times};
+}
+
+function mergeMTRSummary(previous, next) {
+    if (!previous) {
+        return {
+            ...next,
+            hops: next.hops || [],
+            current_hops: next.current_hops || [],
+            routes: next.routes || [],
+        };
+    }
+
+    return {
+        ...previous,
+        ...next,
+        hops: next.hops?.length ? next.hops : previous.hops || [],
+        current_hops: next.current_hops?.length ? next.current_hops : (next.hops?.length || next.routes?.length ? [] : previous.current_hops || []),
+        routes: next.routes?.length ? next.routes : previous.routes || [],
+    };
+}
+
+function attachHopPointTimes(hops, prefix, times, now) {
+    return hops.map((hop) => {
+        const values = hop.samples || hop.rtt_ms || [];
+        const key = `${prefix}:${hop.number}`;
+        const previous = Array.isArray(times[key]) ? times[key] : [];
+        const pointTimes = values.map((value, index) => {
+            if (value?.time) {
+                return value.time;
+            }
+            const roundKey = value?.round ? `${key}:round:${value.round}` : `${key}:idx:${index}`;
+            const currentRoundKey = value?.round ? `current:${hop.number}:round:${value.round}` : '';
+            const allRoundKey = value?.round ? `all:${hop.number}:round:${value.round}` : '';
+            const pointTime = times[roundKey] || times[currentRoundKey] || times[allRoundKey] || previous[index] || now;
+            times[roundKey] = pointTime;
+            return pointTime;
+        });
+        times[key] = pointTimes;
+        return {...hop, point_times: pointTimes};
+    });
 }
 
 function buildHopChartPoints(hop) {
@@ -1400,6 +1571,67 @@ function buildHopChartPoints(hop) {
         time: hop.point_times?.[index],
         success: true,
     }));
+}
+
+function mergeLiveMTRHops(baseHops, liveHops) {
+    if (!liveHops?.length) {
+        return baseHops || [];
+    }
+    if (!baseHops?.length) {
+        return liveHops;
+    }
+
+    const maxBaseHop = Math.max(...baseHops.map((hop) => hop.number || 0));
+    const liveByNumber = new Map(liveHops.map((hop) => [hop.number, hop]));
+
+    return baseHops.map((hop) => {
+        const liveHop = liveByNumber.get(hop.number);
+        if (!liveHop || hop.number > maxBaseHop) {
+            return hop;
+        }
+
+        const baseSamples = hop.samples || [];
+        const knownRounds = new Set(baseSamples.map((sample) => sample.round));
+        const liveSamples = (liveHop.samples || []).filter((sample) => !knownRounds.has(sample.round));
+        if (liveSamples.length === 0) {
+            return hop;
+        }
+
+        const samples = [...baseSamples, ...liveSamples];
+        const pointTimes = [
+            ...(hop.point_times || []),
+            ...(liveHop.point_times || []).slice(0, liveSamples.length),
+        ];
+        return rebuildHopFromSamples({...hop, samples, point_times: pointTimes});
+    });
+}
+
+function rebuildHopFromSamples(hop) {
+    const samples = hop.samples || [];
+    const rtts = samples.filter((sample) => sample.success).map((sample) => sample.rtt_ms || 0);
+    const sent = samples.length;
+    const received = rtts.length;
+    const loss = sent > 0 ? ((sent - received) / sent) * 100 : 0;
+    const best = rtts.length > 0 ? Math.min(...rtts) : 0;
+    const worst = rtts.length > 0 ? Math.max(...rtts) : 0;
+    const avg = rtts.length > 0 ? sum(rtts) / rtts.length : 0;
+    const jitter = rtts.length > 1
+        ? rtts.slice(1).reduce((total, rtt, index) => total + Math.abs(rtt - rtts[index]), 0) / (rtts.length - 1)
+        : 0;
+    const lastSuccess = [...samples].reverse().find((sample) => sample.success);
+
+    return {
+        ...hop,
+        sent,
+        received,
+        loss,
+        last_rtt_ms: lastSuccess?.rtt_ms || 0,
+        best_rtt_ms: best,
+        worst_rtt_ms: worst,
+        avg_rtt_ms: avg,
+        jitter_ms: jitter,
+        rtt_ms: rtts,
+    };
 }
 
 function formatPointTooltip(point) {
@@ -1534,6 +1766,24 @@ function formatTextExport(payload) {
 
     lines.push(`Alvo: ${payload.summary.target}`);
     lines.push(`IP: ${payload.summary.ip}`);
+
+    const routes = payload.summary.routes || [];
+    if (routes.length > 0) {
+        routes.forEach((route) => {
+            lines.push('');
+            lines.push(`Rota ${route.id}${route.current ? ' (atual)' : ''} - rounds ${route.first_round} a ${route.last_round}`);
+            lines.push('');
+            lines.push('Hops');
+            route.hops.forEach((hop) => {
+                lines.push(`${hop.number}: ${hop.hostname ? `${hop.hostname} (${hop.ip})` : hop.ip || '*'}`);
+            });
+            lines.push('');
+            lines.push('Resultados');
+            appendMTRResultRows(lines, route.hops);
+        });
+        return lines.join('\n');
+    }
+
     lines.push('');
     lines.push('Hops');
     payload.summary.hops.forEach((hop) => {
@@ -1542,8 +1792,14 @@ function formatTextExport(payload) {
 
     lines.push('');
     lines.push('Resultados');
+    appendMTRResultRows(lines, payload.summary.hops);
+
+    return lines.join('\n');
+}
+
+function appendMTRResultRows(lines, hops) {
     lines.push(formatColumns(['Hop', 'Sent', 'Recv', 'Loss', 'Last', 'Best', 'Avg', 'Worst', 'Jitter', 'WHOIS'], [5, 7, 7, 8, 8, 8, 9, 9, 9, 24]));
-    payload.summary.hops.forEach((hop) => {
+    hops.forEach((hop) => {
         lines.push(formatColumns([
             hop.number,
             hop.sent,
@@ -1557,11 +1813,114 @@ function formatTextExport(payload) {
             hop.whois ? formatWhois(hop.whois) : '-',
         ], [5, 7, 7, 8, 8, 8, 9, 9, 9, 24]));
     });
-
-    return lines.join('\n');
 }
 
-function formatRouteMapExport(svgMarkup, textExport) {
+function buildRouteMapSvgMarkup(hops, targetIP, chartConfig, colorMode, labels) {
+    const graph = buildRouteGraph(hops, targetIP, chartConfig, colorMode);
+    const edges = graph.edges
+        .map((edge) => `<path class="route-edge" d="${escapeHtml(edge.path)}"></path>`)
+        .join('');
+    const nodes = graph.nodes
+        .map((node) => {
+            const topLabels = nodeLabelLines(node, labels, 'top');
+            const bottomLabels = nodeLabelLines(node, labels, 'bottom');
+            return `<g class="route-node-group">${routeNodeShapeMarkup(node)}${routeNodeTextMarkup(node, topLabels, 'route-node-label route-node-label-top', node.y - 22)}${routeNodeTextMarkup(node, bottomLabels, 'route-node-label', node.y + 28)}</g>`;
+        })
+        .join('');
+
+    return `<svg class="route-node-svg" xmlns="http://www.w3.org/2000/svg" width="${graph.width}" height="${graph.height}" viewBox="0 0 ${graph.width} ${graph.height}" role="img" aria-label="Mapa da rota">${edges}${nodes}</svg>`;
+}
+
+function routeNodeShapeMarkup(node) {
+    if (node.kind === 'source') {
+        return `<rect class="route-node route-node-source" x="${node.x - 11}" y="${node.y - 11}" width="22" height="22" rx="5" fill="${escapeHtml(node.color)}"></rect>`;
+    }
+
+    if (node.kind === 'target') {
+        return `<circle class="route-node route-node-target-ring" cx="${node.x}" cy="${node.y}" r="13" fill="transparent"></circle><circle class="route-node route-node-target" cx="${node.x}" cy="${node.y}" r="9" fill="${escapeHtml(node.color)}"></circle>`;
+    }
+
+    return `<circle class="route-node" cx="${node.x}" cy="${node.y}" r="10" fill="${escapeHtml(node.color)}"></circle>`;
+}
+
+function routeNodeTextMarkup(node, lines, className, y) {
+    if (!lines.length) {
+        return '';
+    }
+
+    const tspans = lines
+        .map((line, index) => `<tspan x="${node.x}" dy="${index === 0 ? 0 : 12}">${escapeHtml(line)}</tspan>`)
+        .join('');
+    return `<text class="${className}" x="${node.x}" y="${y}" text-anchor="middle">${tspans}</text>`;
+}
+
+function buildLatencyChartsExportMarkup(hops, chartConfig) {
+    const chartHops = (hops || []).filter((hop) => (hop.samples?.length || hop.rtt_ms?.length || 0) > 0);
+    if (!chartHops.length) {
+        return '';
+    }
+
+    const cards = chartHops
+        .map((hop) => {
+            const title = `Hop ${hop.number} ${hop.hostname || hop.ip || '*'}`;
+            return `<article class="latency-export-card"><h2>${escapeHtml(title)}</h2><div class="latency-export-scroll">${buildLatencyChartSvgMarkup(hop, chartConfig)}</div></article>`;
+        })
+        .join('');
+
+    return `<section class="latency-export"><h1>Gráficos de latência por hop</h1>${cards}</section>`;
+}
+
+function buildLatencyChartSvgMarkup(hop, chartConfig) {
+    const points = buildHopChartPoints(hop);
+    const height = 120;
+    const padding = 12;
+    const pointSpacing = 16;
+    const width = Math.max(980, padding * 2 + Math.max(points.length - 1, 1) * pointSpacing);
+    const warnThreshold = Math.max(1, Number(chartConfig?.warnMs) || 30);
+    const redThreshold = Math.max(warnThreshold + 1, Number(chartConfig?.redMs) || 50);
+    const values = points.filter((point) => point.success !== false).map((point) => Number(point.value) || 0);
+    const max = Math.max(warnThreshold, ...values, 1);
+    const innerHeight = height - padding * 2;
+    const yFor = (value) => height - padding - (Math.min(value, max) / max) * innerHeight;
+    const greenTop = yFor(Math.min(warnThreshold, max));
+    const yellowTop = yFor(Math.min(redThreshold, max));
+    const positions = points.map((point, index) => ({
+        ...point,
+        x: padding + index * pointSpacing,
+        y: point.success === false ? height - padding : yFor(point.value),
+    }));
+    const path = positions.reduce((commands, point, index) => {
+        if (point.success === false) {
+            return commands;
+        }
+
+        const previous = positions[index - 1];
+        const command = !previous || previous.success === false ? 'M' : 'L';
+        return `${commands} ${command} ${point.x} ${point.y}`;
+    }, '').trim();
+    const markers = positions
+        .map((point, index) => {
+            if (point.success === false) {
+                return `<line class="latency-export-loss" x1="${point.x}" y1="${padding + 4}" x2="${point.x}" y2="${height - padding - 2}"></line>`;
+            }
+            return `<circle class="latency-export-point" cx="${point.x}" cy="${point.y}" r="2.7"><title>${escapeHtml(formatPointTooltip(point))}</title></circle>`;
+        })
+        .join('');
+    const lossLabel = hop.loss > 0 ? `<text class="latency-export-loss-label" x="${width - 10}" y="16" text-anchor="end">${Number(hop.loss).toFixed(1)}% loss</text>` : '';
+
+    return `<svg class="latency-export-chart" xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Gráfico de latência do hop ${escapeHtml(hop.number)}">
+        <rect class="latency-export-band latency-export-good" x="0" y="${greenTop}" width="${width}" height="${height - padding - greenTop}"></rect>
+        ${max > warnThreshold ? `<rect class="latency-export-band latency-export-warn" x="0" y="${yellowTop}" width="${width}" height="${greenTop - yellowTop}"></rect>` : ''}
+        ${max > redThreshold ? `<rect class="latency-export-band latency-export-bad" x="0" y="${padding}" width="${width}" height="${yellowTop - padding}"></rect>` : ''}
+        <line class="latency-export-axis" x1="0" y1="${height - padding}" x2="${width}" y2="${height - padding}"></line>
+        ${path ? `<path class="latency-export-line" d="${path}"></path>` : ''}
+        ${markers}
+        ${lossLabel}
+        <text class="latency-export-scale" x="10" y="16">0-${max}ms</text>
+    </svg>`;
+}
+
+function formatRouteMapExport(svgMarkup, textExport, chartsMarkup = '') {
     return `<!doctype html>
 <html lang="pt-BR">
 <head>
@@ -1580,12 +1939,28 @@ function formatRouteMapExport(svgMarkup, textExport) {
     .route-node-label { fill: #4e5964; font-size: 11px; font-weight: 700; pointer-events: none; }
     .route-node-label-top { fill: #66717d; font-size: 10px; font-weight: 600; }
     pre { margin-top: 22px; padding: 16px; border: 1px solid #d7dde3; border-radius: 8px; white-space: pre-wrap; font: 13px/1.35 Consolas, "Courier New", monospace; }
+    .latency-export { margin-top: 28px; }
+    .latency-export h1 { margin-bottom: 14px; }
+    .latency-export-card { margin: 14px 0; padding: 12px; border: 1px solid #d7dde3; border-radius: 8px; }
+    .latency-export-card h2 { margin: 0 0 8px; font-size: 15px; }
+    .latency-export-scroll { overflow-x: auto; }
+    .latency-export-chart { display: block; min-width: 100%; background: #ffffff; }
+    .latency-export-band { opacity: 0.72; }
+    .latency-export-good { fill: #e9f7f0; }
+    .latency-export-warn { fill: #fff5d8; }
+    .latency-export-bad { fill: #fde5e7; }
+    .latency-export-axis { stroke: #a6b1bd; stroke-width: 1.3; }
+    .latency-export-line { fill: none; stroke: #1d67ad; stroke-width: 2; }
+    .latency-export-point { fill: #e44444; stroke: #ffffff; stroke-width: 1.3; }
+    .latency-export-loss { stroke: #e32727; stroke-width: 3; }
+    .latency-export-scale, .latency-export-loss-label { fill: #5f6b77; font-size: 11px; }
 </style>
 </head>
 <body>
 <h1>GoMTR - L1 Sistemas - Mapa da rota</h1>
 <div class="map">${svgMarkup}</div>
 <pre>${escapeHtml(textExport)}</pre>
+${chartsMarkup}
 </body>
 </html>`;
 }

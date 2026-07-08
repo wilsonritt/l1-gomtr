@@ -28,11 +28,14 @@ type Hop struct {
 }
 
 type Options struct {
-	Target  net.IP
-	MaxHops int
-	Probes  int
-	Timeout time.Duration
-	Cancel  <-chan struct{}
+	Target     net.IP
+	MaxHops    int
+	Probes     int
+	Timeout    time.Duration
+	Cancel     <-chan struct{}
+	Parallel   bool
+	OnHop      func(Hop)
+	OnHopStart func(number int)
 }
 
 func Run(opts Options) ([]Hop, error) {
@@ -47,6 +50,9 @@ func Run(opts Options) ([]Hop, error) {
 	}
 	if opts.Timeout <= 0 {
 		opts.Timeout = 2 * time.Second
+	}
+	if opts.Parallel {
+		return runParallel(opts)
 	}
 
 	if opts.Target.To4() != nil {
@@ -69,6 +75,9 @@ func runIPv4Raw(opts Options) ([]Hop, error) {
 	for ttl := 1; ttl <= opts.MaxHops; ttl++ {
 		if isCancelled(opts.Cancel) {
 			break
+		}
+		if opts.OnHopStart != nil {
+			opts.OnHopStart(ttl)
 		}
 
 		if err := conn.IPv4PacketConn().SetTTL(ttl); err != nil {
@@ -97,6 +106,9 @@ func runIPv4Raw(opts Options) ([]Hop, error) {
 		}
 
 		hops = append(hops, hop)
+		if opts.OnHop != nil {
+			opts.OnHop(hop)
+		}
 		if hop.Reached {
 			break
 		}
@@ -118,6 +130,9 @@ func runIPv6Raw(opts Options) ([]Hop, error) {
 	for ttl := 1; ttl <= opts.MaxHops; ttl++ {
 		if isCancelled(opts.Cancel) {
 			break
+		}
+		if opts.OnHopStart != nil {
+			opts.OnHopStart(ttl)
 		}
 
 		if err := conn.IPv6PacketConn().SetHopLimit(ttl); err != nil {
@@ -146,6 +161,9 @@ func runIPv6Raw(opts Options) ([]Hop, error) {
 		}
 
 		hops = append(hops, hop)
+		if opts.OnHop != nil {
+			opts.OnHop(hop)
+		}
 		if hop.Reached {
 			break
 		}

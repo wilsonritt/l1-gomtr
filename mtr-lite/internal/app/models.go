@@ -60,9 +60,11 @@ type TraceLine struct {
 }
 
 type MTRSummary struct {
-	Target string        `json:"target"`
-	IP     string        `json:"ip"`
-	Hops   []MTRHopStats `json:"hops"`
+	Target      string         `json:"target"`
+	IP          string         `json:"ip"`
+	Hops        []MTRHopStats  `json:"hops"`
+	CurrentHops []MTRHopStats  `json:"current_hops,omitempty"`
+	Routes      []MTRRouteInfo `json:"routes,omitempty"`
 }
 
 type MTRHopStats struct {
@@ -80,6 +82,24 @@ type MTRHopStats struct {
 	RTTs       []int64     `json:"rtt_ms,omitempty"`
 	Samples    []MTRSample `json:"samples,omitempty"`
 	Whois      *WhoisInfo  `json:"whois,omitempty"`
+	Active     bool        `json:"active"`
+}
+
+type MTRRouteInfo struct {
+	ID         int           `json:"id"`
+	FirstRound int           `json:"first_round"`
+	LastRound  int           `json:"last_round"`
+	Current    bool          `json:"current"`
+	Hops       []MTRHopStats `json:"hops"`
+}
+
+type MTRProgress struct {
+	Round     int    `json:"round"`
+	Hop       int    `json:"hop"`
+	MaxHops   int    `json:"max_hops"`
+	Phase     string `json:"phase"`
+	Message   string `json:"message,omitempty"`
+	StartedAt string `json:"started_at,omitempty"`
 }
 
 type MTRSample struct {
@@ -87,6 +107,7 @@ type MTRSample struct {
 	Hostname string     `json:"hostname,omitempty"`
 	Whois    *WhoisInfo `json:"whois,omitempty"`
 	Round    int        `json:"round"`
+	Time     string     `json:"time,omitempty"`
 	RTTMs    int64      `json:"rtt_ms"`
 	Success  bool       `json:"success"`
 	ErrorMsg string     `json:"error_msg,omitempty"`

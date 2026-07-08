@@ -3,6 +3,9 @@ package app
 import (
 	"fmt"
 	"net"
+	"sort"
+	"strings"
+	"sync"
 	"time"
 
 	"mtr-lite/internal/dns"
@@ -12,25 +15,28 @@ import (
 )
 
 type Options struct {
-	Target      string
-	IPv4Only    bool
-	IPv6Only    bool
-	Count       int
-	MaxHops     int
-	Probes      int
-	Interval    time.Duration
-	PTR         bool
-	Whois       bool
-	WhoisServer string
-	Cancel      <-chan struct{}
-	OnStart     func(PingSummary)
-	OnResult    func(PingLine)
-	OnTrace     func(TraceLine)
-	OnMTR       func(MTRSummary)
+	Target        string
+	IPv4Only      bool
+	IPv6Only      bool
+	Count         int
+	MaxHops       int
+	Probes        int
+	Interval      time.Duration
+	Timeout       time.Duration
+	PTR           bool
+	Whois         bool
+	WhoisServer   string
+	Cancel        <-chan struct{}
+	OnStart       func(PingSummary)
+	OnResult      func(PingLine)
+	OnTrace       func(TraceLine)
+	OnMTR         func(MTRSummary)
+	OnMTRProgress func(MTRProgress)
 }
 
 func RunPing(opts Options) (PingSummary, error) {
 	interval := intervalOrDefault(opts.Interval)
+	timeout := timeoutOrDefault(opts.Timeout)
 	result, err := dns.Resolve(opts.Target)
 	if err != nil {
 		return PingSummary{}, fmt.Errorf("erro ao resolver %s: %w", opts.Target, err)
@@ -74,7 +80,7 @@ func RunPing(opts Options) (PingSummary, error) {
 		}
 
 		sent++
-		pingResult := ping.Once(ip, seq, 2*time.Second)
+		pingResult := ping.Once(ip, seq, timeout)
 		var line PingLine
 
 		if !pingResult.Success {
@@ -136,12 +142,13 @@ func RunTrace(opts Options) (TraceSummary, error) {
 	if err != nil {
 		return TraceSummary{}, err
 	}
+	timeout := timeoutOrDefault(opts.Timeout)
 
 	hops, err := traceroute.Run(traceroute.Options{
 		Target:  ip,
 		MaxHops: opts.MaxHops,
 		Probes:  opts.Probes,
-		Timeout: 2 * time.Second,
+		Timeout: timeout,
 		Cancel:  opts.Cancel,
 	})
 	if err != nil {
@@ -166,6 +173,7 @@ func RunTrace(opts Options) (TraceSummary, error) {
 
 func RunMTR(opts Options) (MTRSummary, error) {
 	interval := intervalOrDefault(opts.Interval)
+	timeout := timeoutOrDefault(opts.Timeout)
 	ip, err := resolveOneIP(opts)
 	if err != nil {
 		return MTRSummary{}, err
@@ -174,48 +182,223 @@ func RunMTR(opts Options) (MTRSummary, error) {
 	rounds := opts.Count
 	continuous := rounds <= 0
 	stats := map[int]*mtrAccumulator{}
+	routes := newMTRRouteTracker()
+	activeHops := map[int]bool{}
+	results := make(chan mtrRoundResult)
+	maxInFlight := maxMTRInFlight(interval, timeout)
+	nextRound := 1
+	inFlight := 0
+	scheduling := true
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
 
-	for round := 0; continuous || round < rounds; round++ {
-		if isCancelled(opts.Cancel) {
+	startRound := func(roundNumber int) {
+		inFlight++
+		go func() {
+			results <- runMTRRound(opts, ip, roundNumber, timeout)
+		}()
+	}
+
+	if scheduling && (continuous || nextRound <= rounds) && !isCancelled(opts.Cancel) {
+		startRound(nextRound)
+		nextRound++
+	}
+
+	for scheduling || inFlight > 0 {
+		if !scheduling && inFlight == 0 {
 			break
 		}
 
-		trace, err := traceroute.Run(traceroute.Options{
-			Target:  ip,
-			MaxHops: opts.MaxHops,
-			Probes:  1,
-			Timeout: interval,
-			Cancel:  opts.Cancel,
-		})
-		if err != nil {
-			return MTRSummary{}, err
-		}
+		select {
+		case <-opts.Cancel:
+			scheduling = false
 
-		for _, hop := range trace {
-			if isCancelled(opts.Cancel) {
-				break
+		case <-ticker.C:
+			if !scheduling {
+				continue
+			}
+			if !continuous && nextRound > rounds {
+				scheduling = false
+				continue
+			}
+			if inFlight >= maxInFlight {
+				continue
+			}
+			startRound(nextRound)
+			nextRound++
+
+		case result := <-results:
+			inFlight--
+			if result.err != nil {
+				return MTRSummary{}, result.err
+			}
+			activeHops = result.activeHops
+			for _, hop := range result.trace {
+				acc := stats[hop.Number]
+				if acc == nil {
+					acc = &mtrAccumulator{number: hop.Number}
+					stats[hop.Number] = acc
+				}
+				acc.setAddress(hop)
+				acc.addHop(hop, result.round)
+				acc.copyMatchingMetadataFrom(result.currentStats[hop.Number])
+
+				globalChanged := acc.enrichHop(hop, opts.PTR, opts.Whois, opts.WhoisServer)
+				liveAcc := result.currentStats[hop.Number]
+				if liveAcc != nil {
+					liveChanged := liveAcc.enrichHop(hop, opts.PTR, opts.Whois, opts.WhoisServer)
+					if globalChanged || liveChanged {
+						liveAcc.copyMatchingMetadataFrom(acc)
+					}
+				}
 			}
 
-			acc := stats[hop.Number]
-			if acc == nil {
-				acc = &mtrAccumulator{number: hop.Number}
-				stats[hop.Number] = acc
-			}
-			acc.addHop(hop, round+1, opts.PTR, opts.Whois, opts.WhoisServer)
+			routes.addRound(result.trace, result.round, result.currentStats)
 
 			if opts.OnMTR != nil {
-				opts.OnMTR(buildMTRSummary(opts.Target, ip.String(), stats))
+				opts.OnMTR(buildMTRSummary(opts.Target, ip.String(), stats, activeHops, routes.infos(), nil))
 			}
-		}
-
-		if continuous || round+1 < rounds {
-			if sleepCancelled(interval, opts.Cancel) {
-				break
+			if opts.OnMTRProgress != nil {
+				opts.OnMTRProgress(MTRProgress{
+					Round:     result.round,
+					Hop:       0,
+					MaxHops:   opts.MaxHops,
+					Phase:     "round-done",
+					Message:   fmt.Sprintf("rodada %d concluida", result.round),
+					StartedAt: time.Now().Format(time.RFC3339Nano),
+				})
 			}
 		}
 	}
 
-	return buildMTRSummary(opts.Target, ip.String(), stats), nil
+	return buildMTRSummary(opts.Target, ip.String(), stats, activeHops, routes.infos(), nil), nil
+}
+
+type mtrRoundResult struct {
+	round        int
+	trace        []traceroute.Hop
+	currentStats map[int]*mtrAccumulator
+	activeHops   map[int]bool
+	err          error
+}
+
+func runMTRRound(opts Options, ip net.IP, roundNumber int, timeout time.Duration) mtrRoundResult {
+	activeHops := map[int]bool{}
+	currentStats := map[int]*mtrAccumulator{}
+	reachedHop := 0
+	var liveMu sync.Mutex
+	trace, err := traceroute.Run(traceroute.Options{
+		Target:   ip,
+		MaxHops:  opts.MaxHops,
+		Probes:   1,
+		Timeout:  timeout,
+		Parallel: true,
+		OnHopStart: func(number int) {
+			if opts.OnMTRProgress != nil {
+				opts.OnMTRProgress(MTRProgress{
+					Round:     roundNumber,
+					Hop:       number,
+					MaxHops:   opts.MaxHops,
+					Phase:     "checking",
+					Message:   fmt.Sprintf("checando hop %d", number),
+					StartedAt: time.Now().Format(time.RFC3339Nano),
+				})
+			}
+		},
+		OnHop: func(hop traceroute.Hop) {
+			hop = normalizeReachedHop(hop, ip)
+			liveMu.Lock()
+			if reachedHop > 0 && hop.Number > reachedHop {
+				liveMu.Unlock()
+				return
+			}
+
+			activeHops[hop.Number] = true
+			liveAcc := currentStats[hop.Number]
+			if liveAcc == nil {
+				liveAcc = &mtrAccumulator{number: hop.Number}
+				currentStats[hop.Number] = liveAcc
+			}
+			liveAcc.setAddress(hop)
+			liveAcc.addHop(hop, roundNumber)
+			if hop.Reached && (reachedHop == 0 || hop.Number < reachedHop) {
+				reachedHop = hop.Number
+				for number := range activeHops {
+					if number > reachedHop {
+						delete(activeHops, number)
+						delete(currentStats, number)
+					}
+				}
+			}
+			liveSummary := buildLiveMTRSummary(opts.Target, ip.String(), currentStats, activeHops)
+			liveMu.Unlock()
+
+			if opts.OnMTR != nil {
+				opts.OnMTR(liveSummary)
+			}
+
+			if opts.OnMTRProgress != nil {
+				phase := "ok"
+				message := fmt.Sprintf("hop %d respondeu", hop.Number)
+				if !hop.Success {
+					phase = "timeout"
+					message = fmt.Sprintf("hop %d sem resposta", hop.Number)
+				}
+				opts.OnMTRProgress(MTRProgress{
+					Round:     roundNumber,
+					Hop:       hop.Number,
+					MaxHops:   opts.MaxHops,
+					Phase:     phase,
+					Message:   message,
+					StartedAt: time.Now().Format(time.RFC3339Nano),
+				})
+			}
+		},
+	})
+
+	trace = trimTraceAtTarget(trace, ip)
+
+	liveMu.Lock()
+	defer liveMu.Unlock()
+	if reachedHop > 0 {
+		for number := range activeHops {
+			if number > reachedHop {
+				delete(activeHops, number)
+				delete(currentStats, number)
+			}
+		}
+	}
+
+	return mtrRoundResult{
+		round:        roundNumber,
+		trace:        trace,
+		currentStats: currentStats,
+		activeHops:   activeHops,
+		err:          err,
+	}
+}
+
+func normalizeReachedHop(hop traceroute.Hop, target net.IP) traceroute.Hop {
+	if hop.Address != nil && target != nil && hop.Address.Equal(target) {
+		hop.Reached = true
+	}
+
+	return hop
+}
+
+func trimTraceAtTarget(trace []traceroute.Hop, target net.IP) []traceroute.Hop {
+	if len(trace) == 0 || target == nil {
+		return trace
+	}
+
+	for index, hop := range trace {
+		if hop.Reached || (hop.Address != nil && hop.Address.Equal(target)) {
+			trace[index].Reached = true
+			return trace[:index+1]
+		}
+	}
+
+	return trace
 }
 
 func LookupWhois(opts Options) (WhoisSummary, error) {
@@ -266,6 +449,30 @@ func intervalOrDefault(interval time.Duration) time.Duration {
 	}
 
 	return interval
+}
+
+func timeoutOrDefault(timeout time.Duration) time.Duration {
+	if timeout <= 0 {
+		return 1 * time.Second
+	}
+
+	return timeout
+}
+
+func maxMTRInFlight(interval time.Duration, timeout time.Duration) int {
+	if interval <= 0 {
+		return 1
+	}
+
+	max := int(timeout/interval) + 2
+	if max < 1 {
+		return 1
+	}
+	if max > 8 {
+		return 8
+	}
+
+	return max
 }
 
 func calculateRTTStats(rtts []int64) (int64, int64, float64, float64) {
@@ -395,32 +602,16 @@ type mtrAccumulator struct {
 	samples  []MTRSample
 }
 
-func (acc *mtrAccumulator) addHop(hop traceroute.Hop, round int, resolvePTR bool, lookupWhoisInfo bool, whoisServer string) {
+func (acc *mtrAccumulator) addHop(hop traceroute.Hop, round int) {
 	sampleIP := ""
 	sampleHostname := ""
 	var sampleWhois *WhoisInfo
-	if hop.Address != nil && acc.ip == "" {
-		acc.ip = hop.Address.String()
-		if resolvePTR {
-			acc.hostname = dns.LookupPTR(hop.Address)
-		}
-		acc.whois = lookupWhois(hop.Address, lookupWhoisInfo, whoisServer)
-	}
+	sampleTime := time.Now().Format(time.RFC3339Nano)
 	if hop.Address != nil {
 		sampleIP = hop.Address.String()
-		if resolvePTR {
-			if sampleIP == acc.ip {
-				sampleHostname = acc.hostname
-			} else {
-				sampleHostname = dns.LookupPTR(hop.Address)
-			}
-		}
-		if lookupWhoisInfo {
-			if sampleIP == acc.ip {
-				sampleWhois = acc.whois
-			} else {
-				sampleWhois = lookupWhois(hop.Address, true, whoisServer)
-			}
+		if sampleIP == acc.ip {
+			sampleHostname = acc.hostname
+			sampleWhois = acc.whois
 		}
 	}
 
@@ -432,6 +623,7 @@ func (acc *mtrAccumulator) addHop(hop traceroute.Hop, round int, resolvePTR bool
 				Hostname: sampleHostname,
 				Whois:    sampleWhois,
 				Round:    round,
+				Time:     sampleTime,
 				Success:  false,
 				ErrorMsg: probe.ErrorMsg,
 			})
@@ -446,13 +638,258 @@ func (acc *mtrAccumulator) addHop(hop traceroute.Hop, round int, resolvePTR bool
 			Hostname: sampleHostname,
 			Whois:    sampleWhois,
 			Round:    round,
+			Time:     sampleTime,
 			RTTMs:    rttMs,
 			Success:  true,
 		})
 	}
 }
 
-func buildMTRSummary(target string, ip string, stats map[int]*mtrAccumulator) MTRSummary {
+func (acc *mtrAccumulator) setAddress(hop traceroute.Hop) bool {
+	if hop.Address == nil {
+		return false
+	}
+
+	ip := hop.Address.String()
+	if acc.ip != "" {
+		return acc.ip == ip
+	}
+
+	acc.ip = ip
+	return true
+}
+
+func (acc *mtrAccumulator) enrichHop(hop traceroute.Hop, resolvePTR bool, lookupWhoisInfo bool, whoisServer string) bool {
+	if hop.Address == nil {
+		return false
+	}
+
+	ip := hop.Address.String()
+	changed := false
+	if acc.ip == "" {
+		acc.ip = ip
+		changed = true
+	}
+	if ip != acc.ip {
+		return changed
+	}
+	if resolvePTR && acc.hostname == "" {
+		acc.hostname = dns.LookupPTR(hop.Address)
+		changed = true
+	}
+	if lookupWhoisInfo && acc.whois == nil {
+		acc.whois = lookupWhois(hop.Address, true, whoisServer)
+		changed = true
+	}
+
+	return changed
+}
+
+func (acc *mtrAccumulator) copyMatchingMetadataFrom(source *mtrAccumulator) {
+	if source == nil {
+		return
+	}
+	if acc.ip == "" {
+		acc.ip = source.ip
+	}
+	if acc.ip != source.ip {
+		return
+	}
+	if acc.hostname == "" {
+		acc.hostname = source.hostname
+	}
+	if acc.whois == nil {
+		acc.whois = source.whois
+	}
+}
+
+type mtrRouteTracker struct {
+	nextID   int
+	current  *mtrRouteAccumulator
+	bySig    map[string]*mtrRouteAccumulator
+	sequence []*mtrRouteAccumulator
+}
+
+type mtrRouteAccumulator struct {
+	id         int
+	signature  string
+	firstRound int
+	lastRound  int
+	current    bool
+	stats      map[int]*mtrAccumulator
+}
+
+func newMTRRouteTracker() *mtrRouteTracker {
+	return &mtrRouteTracker{bySig: map[string]*mtrRouteAccumulator{}}
+}
+
+func (tracker *mtrRouteTracker) addRound(trace []traceroute.Hop, round int, currentStats map[int]*mtrAccumulator) {
+	signature, partial := mtrRouteSignature(trace)
+	if signature == "" {
+		return
+	}
+	if partial && tracker.current != nil && routeSignatureSubset(signature, tracker.current.signature) {
+		signature = tracker.current.signature
+	}
+
+	route := tracker.bySig[signature]
+	if route == nil {
+		for _, existing := range tracker.sequence {
+			if !partial && routeSignatureSubset(existing.signature, signature) {
+				route = existing
+				delete(tracker.bySig, existing.signature)
+				existing.signature = signature
+				tracker.bySig[signature] = existing
+				break
+			}
+		}
+		if route == nil {
+			tracker.nextID++
+			route = &mtrRouteAccumulator{
+				id:         tracker.nextID,
+				signature:  signature,
+				firstRound: round,
+				stats:      map[int]*mtrAccumulator{},
+			}
+			tracker.bySig[signature] = route
+			tracker.sequence = append(tracker.sequence, route)
+		}
+	}
+
+	if tracker.current != nil {
+		tracker.current.current = false
+	}
+	tracker.current = route
+	route.current = true
+	route.lastRound = round
+
+	for _, hop := range canonicalTraceForRoute(route, trace) {
+		acc := route.stats[hop.Number]
+		if acc == nil {
+			acc = &mtrAccumulator{number: hop.Number}
+			route.stats[hop.Number] = acc
+		}
+		acc.addHop(hop, round)
+		acc.setAddress(hop)
+		acc.copyMatchingMetadataFrom(currentStats[hop.Number])
+	}
+}
+
+func canonicalTraceForRoute(route *mtrRouteAccumulator, trace []traceroute.Hop) []traceroute.Hop {
+	if route == nil || len(route.stats) == 0 {
+		return trace
+	}
+
+	canonicalByIP := map[string]int{}
+	for number, acc := range route.stats {
+		if acc.ip != "" {
+			canonicalByIP[acc.ip] = number
+		}
+	}
+	if len(canonicalByIP) == 0 {
+		return trace
+	}
+
+	occupied := map[int]bool{}
+	normalized := make([]traceroute.Hop, 0, len(trace))
+	for _, hop := range trace {
+		if hop.Address == nil {
+			continue
+		}
+		if canonicalNumber, ok := canonicalByIP[hop.Address.String()]; ok {
+			hop.Number = canonicalNumber
+		}
+		occupied[hop.Number] = true
+		normalized = append(normalized, hop)
+	}
+
+	for _, hop := range trace {
+		if hop.Address != nil || occupied[hop.Number] {
+			continue
+		}
+		occupied[hop.Number] = true
+		normalized = append(normalized, hop)
+	}
+
+	sort.Slice(normalized, func(i, j int) bool {
+		return normalized[i].Number < normalized[j].Number
+	})
+
+	return normalized
+}
+
+func (tracker *mtrRouteTracker) infos() []MTRRouteInfo {
+	if tracker == nil || len(tracker.sequence) == 0 {
+		return nil
+	}
+
+	infos := make([]MTRRouteInfo, 0, len(tracker.sequence))
+	for _, route := range tracker.sequence {
+		infos = append(infos, MTRRouteInfo{
+			ID:         route.id,
+			FirstRound: route.firstRound,
+			LastRound:  route.lastRound,
+			Current:    route.current,
+			Hops:       buildMTRHops(route.stats, nil),
+		})
+	}
+
+	return infos
+}
+
+func mtrRouteSignature(trace []traceroute.Hop) (string, bool) {
+	parts := make([]string, 0, len(trace))
+	partial := false
+	for _, hop := range trace {
+		if hop.Address == nil {
+			partial = true
+			continue
+		}
+		parts = append(parts, hop.Address.String())
+	}
+
+	return strings.Join(parts, "|"), partial
+}
+
+func routeSignatureSubset(candidate string, full string) bool {
+	if candidate == "" || full == "" {
+		return false
+	}
+
+	fullParts := map[string]bool{}
+	for _, part := range strings.Split(full, "|") {
+		fullParts[part] = true
+	}
+	for _, part := range strings.Split(candidate, "|") {
+		if !fullParts[part] {
+			return false
+		}
+	}
+
+	return true
+}
+
+func buildMTRSummary(target string, ip string, stats map[int]*mtrAccumulator, activeHops map[int]bool, routes []MTRRouteInfo, currentHops []MTRHopStats) MTRSummary {
+	hops := buildMTRHops(stats, activeHops)
+
+	return MTRSummary{
+		Target:      target,
+		IP:          ip,
+		Hops:        hops,
+		CurrentHops: currentHops,
+		Routes:      routes,
+	}
+}
+
+func buildLiveMTRSummary(target string, ip string, stats map[int]*mtrAccumulator, activeHops map[int]bool) MTRSummary {
+	return MTRSummary{
+		Target:      target,
+		IP:          ip,
+		CurrentHops: buildActiveMTRHops(stats, activeHops),
+	}
+}
+
+func buildMTRHops(stats map[int]*mtrAccumulator, activeHops map[int]bool) []MTRHopStats {
 	hops := make([]MTRHopStats, 0, len(stats))
 
 	for number := 1; ; number++ {
@@ -461,39 +898,65 @@ func buildMTRSummary(target string, ip string, stats map[int]*mtrAccumulator) MT
 			break
 		}
 
-		minRTT, maxRTT, avgRTT, jitter := calculateRTTStats(acc.rtts)
-		loss := 0.0
-		if acc.sent > 0 {
-			loss = float64(acc.sent-acc.received) / float64(acc.sent) * 100
-		}
-
-		lastRTT := int64(0)
-		if len(acc.rtts) > 0 {
-			lastRTT = acc.rtts[len(acc.rtts)-1]
-		}
-
-		hops = append(hops, MTRHopStats{
-			Number:     acc.number,
-			IP:         acc.ip,
-			Hostname:   acc.hostname,
-			Sent:       acc.sent,
-			Received:   acc.received,
-			Loss:       loss,
-			LastRTTMs:  lastRTT,
-			BestRTTMs:  minRTT,
-			WorstRTTMs: maxRTT,
-			AvgRTTMs:   avgRTT,
-			JitterMs:   jitter,
-			RTTs:       append([]int64(nil), acc.rtts...),
-			Samples:    append([]MTRSample(nil), acc.samples...),
-			Whois:      acc.whois,
-		})
+		hops = append(hops, buildMTRHopStats(acc, activeHops))
 	}
 
-	return MTRSummary{
-		Target: target,
-		IP:     ip,
-		Hops:   hops,
+	return hops
+}
+
+func buildActiveMTRHops(stats map[int]*mtrAccumulator, activeHops map[int]bool) []MTRHopStats {
+	if len(activeHops) == 0 {
+		return nil
+	}
+
+	maxHop := 0
+	for number := range activeHops {
+		if number > maxHop {
+			maxHop = number
+		}
+	}
+
+	hops := make([]MTRHopStats, 0, len(activeHops))
+	for number := 1; number <= maxHop; number++ {
+		if !activeHops[number] {
+			continue
+		}
+		if acc := stats[number]; acc != nil {
+			hops = append(hops, buildMTRHopStats(acc, activeHops))
+		}
+	}
+
+	return hops
+}
+
+func buildMTRHopStats(acc *mtrAccumulator, activeHops map[int]bool) MTRHopStats {
+	minRTT, maxRTT, avgRTT, jitter := calculateRTTStats(acc.rtts)
+	loss := 0.0
+	if acc.sent > 0 {
+		loss = float64(acc.sent-acc.received) / float64(acc.sent) * 100
+	}
+
+	lastRTT := int64(0)
+	if len(acc.rtts) > 0 {
+		lastRTT = acc.rtts[len(acc.rtts)-1]
+	}
+
+	return MTRHopStats{
+		Number:     acc.number,
+		IP:         acc.ip,
+		Hostname:   acc.hostname,
+		Sent:       acc.sent,
+		Received:   acc.received,
+		Loss:       loss,
+		LastRTTMs:  lastRTT,
+		BestRTTMs:  minRTT,
+		WorstRTTMs: maxRTT,
+		AvgRTTMs:   avgRTT,
+		JitterMs:   jitter,
+		RTTs:       append([]int64(nil), acc.rtts...),
+		Samples:    append([]MTRSample(nil), acc.samples...),
+		Whois:      acc.whois,
+		Active:     activeHops == nil || activeHops[acc.number],
 	}
 }
 
