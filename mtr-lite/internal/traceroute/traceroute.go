@@ -198,23 +198,72 @@ func sendProbe(conn *icmp.PacketConn, dst net.Addr, messageType icmp.Type, proto
 	}
 
 	reply := make([]byte, 1500)
-	n, peer, err := conn.ReadFrom(reply)
-	if err != nil {
-		return Probe{Success: false, ErrorMsg: err.Error()}, nil, false
+	for {
+		n, peer, err := conn.ReadFrom(reply)
+		if err != nil {
+			return Probe{Success: false, ErrorMsg: err.Error()}, nil, false
+		}
+
+		parsed, err := icmp.ParseMessage(protocol, reply[:n])
+		if err != nil {
+			continue
+		}
+
+		switch parsed.Type {
+		case ipv4.ICMPTypeTimeExceeded, ipv6.ICMPTypeTimeExceeded:
+			if !timeExceededMatches(parsed, protocol, os.Getpid()&0xffff, seq) {
+				continue
+			}
+			return Probe{RTT: time.Since(start), Success: true}, peerIP(peer), false
+		case ipv4.ICMPTypeEchoReply, ipv6.ICMPTypeEchoReply:
+			if !echoMatches(parsed, os.Getpid()&0xffff, seq) {
+				continue
+			}
+			return Probe{RTT: time.Since(start), Success: true}, peerIP(peer), true
+		}
+	}
+}
+
+func echoMatches(message *icmp.Message, id int, seq int) bool {
+	echo, ok := message.Body.(*icmp.Echo)
+	return ok && echo.ID == id && echo.Seq == seq
+}
+
+func timeExceededMatches(message *icmp.Message, protocol int, id int, seq int) bool {
+	timeExceeded, ok := message.Body.(*icmp.TimeExceeded)
+	if !ok {
+		return false
 	}
 
-	parsed, err := icmp.ParseMessage(protocol, reply[:n])
-	if err != nil {
-		return Probe{Success: false, ErrorMsg: err.Error()}, peerIP(peer), false
+	inner, ok := parseTimeExceededInnerICMP(timeExceeded.Data, protocol)
+	if !ok {
+		return false
 	}
 
-	switch parsed.Type {
-	case ipv4.ICMPTypeTimeExceeded, ipv6.ICMPTypeTimeExceeded:
-		return Probe{RTT: time.Since(start), Success: true}, peerIP(peer), false
-	case ipv4.ICMPTypeEchoReply, ipv6.ICMPTypeEchoReply:
-		return Probe{RTT: time.Since(start), Success: true}, peerIP(peer), true
+	return echoMatches(inner, id, seq)
+}
+
+func parseTimeExceededInnerICMP(data []byte, protocol int) (*icmp.Message, bool) {
+	switch protocol {
+	case 1:
+		header, err := ipv4.ParseHeader(data)
+		if err != nil || header.Protocol != 1 || len(data) < header.Len {
+			return nil, false
+		}
+
+		message, err := icmp.ParseMessage(protocol, data[header.Len:])
+		return message, err == nil
+	case 58:
+		const ipv6HeaderLen = 40
+		header, err := ipv6.ParseHeader(data)
+		if err != nil || header.NextHeader != 58 || len(data) < ipv6HeaderLen {
+			return nil, false
+		}
+
+		message, err := icmp.ParseMessage(protocol, data[ipv6HeaderLen:])
+		return message, err == nil
 	default:
-		return Probe{Success: false, ErrorMsg: fmt.Sprintf("resposta ICMP inesperada: %v", parsed.Type)}, peerIP(peer), false
+		return nil, false
 	}
 }
 
