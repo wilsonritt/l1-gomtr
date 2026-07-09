@@ -27,6 +27,7 @@ type Options struct {
 	Whois         bool
 	WhoisServer   string
 	Cancel        <-chan struct{}
+	Reset         <-chan struct{}
 	OnStart       func(PingSummary)
 	OnResult      func(PingLine)
 	OnTrace       func(TraceLine)
@@ -188,6 +189,7 @@ func RunMTR(opts Options) (MTRSummary, error) {
 	maxInFlight := maxMTRInFlight(interval, timeout)
 	nextRound := 1
 	inFlight := 0
+	resetFromRound := 0
 	scheduling := true
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -213,6 +215,15 @@ func RunMTR(opts Options) (MTRSummary, error) {
 		case <-opts.Cancel:
 			scheduling = false
 
+		case <-opts.Reset:
+			stats = map[int]*mtrAccumulator{}
+			routes = newMTRRouteTracker()
+			activeHops = map[int]bool{}
+			resetFromRound = nextRound
+			if opts.OnMTR != nil {
+				opts.OnMTR(buildMTRSummary(opts.Target, ip.String(), stats, activeHops, routes.infos(), nil))
+			}
+
 		case <-ticker.C:
 			if !scheduling {
 				continue
@@ -231,6 +242,9 @@ func RunMTR(opts Options) (MTRSummary, error) {
 			inFlight--
 			if result.err != nil {
 				return MTRSummary{}, result.err
+			}
+			if resetFromRound > 0 && result.round < resetFromRound {
+				continue
 			}
 			activeHops = result.activeHops
 			for _, hop := range result.trace {
@@ -735,7 +749,7 @@ func (tracker *mtrRouteTracker) addRound(trace []traceroute.Hop, round int, curr
 	route := tracker.bySig[signature]
 	if route == nil {
 		for _, existing := range tracker.sequence {
-			if !partial && routeSignatureSubset(existing.signature, signature) {
+			if routeSignatureSubset(existing.signature, signature) {
 				route = existing
 				delete(tracker.bySig, existing.signature)
 				existing.signature = signature
@@ -755,6 +769,7 @@ func (tracker *mtrRouteTracker) addRound(trace []traceroute.Hop, round int, curr
 			tracker.sequence = append(tracker.sequence, route)
 		}
 	}
+	tracker.mergeSubsetRoutes(route)
 
 	if tracker.current != nil {
 		tracker.current.current = false
@@ -773,6 +788,73 @@ func (tracker *mtrRouteTracker) addRound(trace []traceroute.Hop, round int, curr
 		acc.setAddress(hop)
 		acc.copyMatchingMetadataFrom(currentStats[hop.Number])
 	}
+}
+
+func (tracker *mtrRouteTracker) mergeSubsetRoutes(route *mtrRouteAccumulator) {
+	if tracker == nil || route == nil {
+		return
+	}
+
+	sequence := tracker.sequence[:0]
+	for _, existing := range tracker.sequence {
+		if existing == route {
+			sequence = append(sequence, existing)
+			continue
+		}
+		if !routeSignatureSubset(existing.signature, route.signature) {
+			sequence = append(sequence, existing)
+			continue
+		}
+
+		route.merge(existing)
+		delete(tracker.bySig, existing.signature)
+		if tracker.current == existing {
+			tracker.current = route
+		}
+	}
+	tracker.sequence = sequence
+	tracker.bySig[route.signature] = route
+}
+
+func (route *mtrRouteAccumulator) merge(source *mtrRouteAccumulator) {
+	if route == nil || source == nil {
+		return
+	}
+	if route.firstRound == 0 || (source.firstRound > 0 && source.firstRound < route.firstRound) {
+		route.firstRound = source.firstRound
+	}
+	if source.lastRound > route.lastRound {
+		route.lastRound = source.lastRound
+	}
+	route.current = route.current || source.current
+
+	for number, sourceAcc := range source.stats {
+		acc := route.stats[number]
+		if acc == nil {
+			route.stats[number] = sourceAcc
+			continue
+		}
+		acc.merge(sourceAcc)
+	}
+}
+
+func (acc *mtrAccumulator) merge(source *mtrAccumulator) {
+	if acc == nil || source == nil {
+		return
+	}
+	if acc.ip == "" {
+		acc.ip = source.ip
+	}
+	if acc.hostname == "" {
+		acc.hostname = source.hostname
+	}
+	if acc.whois == nil {
+		acc.whois = source.whois
+	}
+	acc.sent += source.sent
+	acc.received += source.received
+	acc.rtts = append(acc.rtts, source.rtts...)
+	acc.samples = append(acc.samples, source.samples...)
 }
 
 func canonicalTraceForRoute(route *mtrRouteAccumulator, trace []traceroute.Hop) []traceroute.Hop {

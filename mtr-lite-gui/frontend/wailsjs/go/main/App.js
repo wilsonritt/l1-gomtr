@@ -6,6 +6,10 @@ export function ExportResult(arg1, arg2) {
   return window['go']['main']['App']['ExportResult'](arg1, arg2);
 }
 
+export function ResetResults() {
+  return window['go']['main']['App']['ResetResults']();
+}
+
 export function RunMTR(arg1) {
   return window['go']['main']['App']['RunMTR'](arg1);
 }

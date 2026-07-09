@@ -1,7 +1,7 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import './App.css';
 import logoImage from './assets/images/logo.png';
-import {ExportResult, RunMTR, RunPing, RunWhois, Stop} from '../wailsjs/go/main/App';
+import {ExportResult, ResetResults, RunMTR, RunPing, RunWhois, Stop} from '../wailsjs/go/main/App';
 import {BrowserOpenURL, ClipboardSetText, EventsOff, EventsOn} from '../wailsjs/runtime/runtime';
 
 const modes = [
@@ -209,6 +209,14 @@ function App() {
         await Stop();
     }
 
+    async function resetResults() {
+        setMtrPointTimes({});
+        setResult({...emptyState, status: running ? 'running' : 'idle'});
+        if (running) {
+            await ResetResults();
+        }
+    }
+
     function submitRunShortcut(event) {
         if (event.key !== 'Enter') {
             return;
@@ -383,6 +391,14 @@ function App() {
                 >
                     {result.status === 'stopping' && <span className="button-spinner" aria-hidden="true" />}
                     {result.status === 'stopping' ? 'Parando' : running ? 'Parar' : 'Iniciar'}
+                </button>
+                <button
+                    className="reset-button"
+                    onClick={resetResults}
+                    disabled={result.status === 'stopping'}
+                    title="Limpar resultados sem parar o monitoramento"
+                >
+                    Resetar
                 </button>
                 <div className="menu-wrap">
                     <button className="icon-button" onClick={() => setChartMenuOpen((open) => !open)} title="Configurações do gráfico" aria-label="Configurações do gráfico">

@@ -280,6 +280,14 @@ button:disabled {
     gap: 8px;
 }
 
+.reset-button {
+    min-width: 92px;
+    border-color: #c98707;
+    background: #f2b51d;
+    color: #2f2508;
+    font-weight: 700;
+}
+
 .button-spinner {
     width: 14px;
     height: 14px;
@@ -1001,6 +1009,12 @@ button:disabled {
     color: #ffffff;
 }
 
+.dark .reset-button {
+    border-color: #d89b12;
+    background: #f0b429;
+    color: #241b06;
+}
+
 .dark .segmented .active {
     background: #2f7dd3;
     color: #ffffff;
@@ -1361,6 +1375,7 @@ td.copy-cell {
 
     .target-control,
     .run-button,
+    .reset-button,
     .segmented,
     .number-field {
         width: 100%;

@@ -17,6 +17,7 @@ type App struct {
 	ctx    context.Context
 	mu     sync.Mutex
 	cancel context.CancelFunc
+	reset  chan struct{}
 	runID  int
 }
 
@@ -89,6 +90,7 @@ func (a *App) RunMTR(req Request) (mtrapp.MTRSummary, error) {
 	ctx, finish := a.startRun()
 	defer finish()
 	opts.Cancel = ctx.Done()
+	opts.Reset = a.currentReset()
 	opts.OnMTR = func(summary mtrapp.MTRSummary) {
 		runtime.EventsEmit(a.ctx, "mtr:summary", summary)
 	}
@@ -134,6 +136,20 @@ func (a *App) Stop() {
 	}
 }
 
+func (a *App) ResetResults() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.reset == nil {
+		return
+	}
+
+	select {
+	case a.reset <- struct{}{}:
+	default:
+	}
+}
+
 func (a *App) ExportResult(format string, content string) (string, error) {
 	format = strings.ToLower(strings.TrimSpace(format))
 	if format != "txt" && format != "json" && format != "html" {
@@ -175,18 +191,28 @@ func (a *App) startRun() (context.Context, func()) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	reset := make(chan struct{}, 1)
 	a.runID++
 	runID := a.runID
 	a.cancel = cancel
+	a.reset = reset
 	a.mu.Unlock()
 
 	return ctx, func() {
 		a.mu.Lock()
 		if a.runID == runID {
 			a.cancel = nil
+			a.reset = nil
 		}
 		a.mu.Unlock()
 	}
+}
+
+func (a *App) currentReset() <-chan struct{} {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.reset
 }
 
 func toOptions(req Request) mtrapp.Options {

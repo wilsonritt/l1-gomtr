@@ -209,7 +209,7 @@ wails dev
 
 ## Linux
 
-Install Wails dependencies first.
+Install Wails dependencies first. The Linux GUI uses the system WebKitGTK runtime, so the release artifact is not a fully static binary.
 
 Debian/Ubuntu:
 
@@ -222,6 +222,36 @@ sudo apt install \
     libgtk-3-dev \
     libwebkit2gtk-4.0-dev
 ```
+
+To run a downloaded release on Debian/Ubuntu/Mint, choose the artifact that matches the WebKitGTK version available in the distribution:
+
+```text
+l1-gomtr-linux-amd64-webkit40.tar.gz  Ubuntu 22.04, Linux Mint 21 and derivatives
+l1-gomtr-linux-amd64-webkit41.tar.gz  Ubuntu 24.04, Linux Mint 22 and derivatives
+```
+
+Linux Mint 22/Ubuntu 24.04 use WebKitGTK 4.1:
+
+```bash
+sudo apt update
+sudo apt install libgtk-3-0t64 libwebkit2gtk-4.1-0
+```
+
+Linux Mint 21/Ubuntu 22.04 use WebKitGTK 4.0:
+
+```bash
+sudo apt update
+sudo apt install libgtk-3-0 libwebkit2gtk-4.0-37
+```
+
+If you see one of these errors, the binary and installed WebKitGTK runtime do not match:
+
+```text
+error while loading shared libraries: libwebkit2gtk-4.0.so.37: cannot open shared object file
+error while loading shared libraries: libwebkit2gtk-4.1.so.0: cannot open shared object file
+```
+
+Linux releases are distributed as `.tar.gz` packages with an `install-linux-deps.sh` helper and a `README-LINUX.txt`.
 
 Then build:
 
@@ -245,6 +275,22 @@ Development mode:
 wails dev
 ```
 
+---
+
+## macOS
+
+The macOS GUI is distributed as `l1-gomtr-macos-universal.zip`.
+
+Official CI builds are ad-hoc signed so the bundle structure is valid, but they are not notarized by Apple. On first open, macOS Gatekeeper may block the app. Use one of these options:
+
+```bash
+xattr -dr com.apple.quarantine "L1 GoMTR.app"
+```
+
+Or right-click the app in Finder, choose **Open**, and confirm.
+
+For a frictionless public macOS release, build with an Apple Developer ID certificate and notarize the zip before distribution.
+
 # GitHub Actions
 
 This repository contains a GitHub Actions workflow that automatically builds official releases.
@@ -254,8 +300,9 @@ Artifacts include:
 ```text
 gomtr-win64.exe
 gomtr-win32.exe
-gomtr-linux-amd64
-gomtr-macos-universal.zip
+l1-gomtr-linux-amd64-webkit40.tar.gz
+l1-gomtr-linux-amd64-webkit41.tar.gz
+l1-gomtr-macos-universal.zip
 ```
 
 Each official binary is generated directly from this repository to improve transparency and reproducibility.

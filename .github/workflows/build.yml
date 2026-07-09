@@ -114,9 +114,30 @@ jobs:
           if-no-files-found: error
 
   build-linux:
-    name: Build Linux amd64
-    runs-on: ubuntu-22.04
+    name: Build Linux amd64 ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
     needs: test
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: webkit40
+            os: ubuntu-22.04
+            output: l1-gomtr-linux-amd64-webkit40
+            build_deps: build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.0-dev
+            runtime_deps: libgtk-3-0 libwebkit2gtk-4.0-37
+            build_tags: ""
+            webkit_label: WebKitGTK 4.0
+            distro_label: Ubuntu 22.04, Linux Mint 21 e derivados
+          - name: webkit41
+            os: ubuntu-24.04
+            output: l1-gomtr-linux-amd64-webkit41
+            build_deps: build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+            runtime_deps: libgtk-3-0t64 libwebkit2gtk-4.1-0
+            build_tags: "-tags webkit2_41"
+            webkit_label: WebKitGTK 4.1
+            distro_label: Ubuntu 24.04, Linux Mint 22 e derivados
 
     steps:
       - name: Checkout
@@ -125,7 +146,7 @@ jobs:
       - name: Install Wails Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.0-dev
+          sudo apt-get install -y ${{ matrix.build_deps }}
 
       - name: Setup Go
         uses: actions/setup-go@v6
@@ -151,19 +172,74 @@ jobs:
 
       - name: Build
         working-directory: mtr-lite-gui
-        run: wails build -clean -platform linux/amd64 -o l1-gomtr-linux-amd64
+        run: wails build -clean -platform linux/amd64 ${{ matrix.build_tags }} -o ${{ matrix.output }}
 
       - name: Stage artifact
         run: |
           mkdir -p build
-          cp mtr-lite-gui/build/bin/l1-gomtr-linux-amd64 build/l1-gomtr-linux-amd64
-          chmod +x build/l1-gomtr-linux-amd64
+          mkdir -p build/${{ matrix.output }}
+          cp mtr-lite-gui/build/bin/${{ matrix.output }} build/${{ matrix.output }}/${{ matrix.output }}
+          chmod +x build/${{ matrix.output }}/${{ matrix.output }}
+          cat > build/${{ matrix.output }}/install-linux-deps.sh <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          if command -v apt-get >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y ${{ matrix.runtime_deps }}
+            exit 0
+          fi
+
+          if command -v dnf >/dev/null 2>&1; then
+            sudo dnf install -y gtk3 webkit2gtk4.0
+            exit 0
+          fi
+
+          if command -v pacman >/dev/null 2>&1; then
+            sudo pacman -S --needed gtk3 webkit2gtk
+            exit 0
+          fi
+
+          echo "Gerenciador de pacotes nao reconhecido."
+          echo "Instale GTK 3 e ${{ matrix.webkit_label }} pelo gerenciador da sua distribuicao."
+          exit 1
+          EOF
+          chmod +x build/${{ matrix.output }}/install-linux-deps.sh
+          cat > build/${{ matrix.output }}/README-LINUX.txt <<'EOF'
+          GoMTR - L1 Sistemas para Linux
+
+          Variante: ${{ matrix.webkit_label }}
+          Indicada para: ${{ matrix.distro_label }}
+
+          Este aplicativo usa Wails e depende do WebKitGTK instalado no sistema.
+          Se aparecer erro parecido com:
+
+              libwebkit2gtk-4.0.so.37: cannot open shared object file
+              libwebkit2gtk-4.1.so.0: cannot open shared object file
+
+          instale as dependencias:
+
+              ./install-linux-deps.sh
+
+          Em Debian/Ubuntu/Mint, o comando principal e:
+
+              sudo apt install ${{ matrix.runtime_deps }}
+
+          Depois execute:
+
+              chmod +x ./${{ matrix.output }}
+              ./${{ matrix.output }}
+
+          Observacao: por usar ICMP/traceroute, algumas funcoes podem exigir sudo
+          ou permissao cap_net_raw, dependendo da distribuicao.
+          EOF
+          tar -czf build/${{ matrix.output }}.tar.gz -C build ${{ matrix.output }}
 
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
         with:
-          name: l1-gomtr-linux-amd64
-          path: build/l1-gomtr-linux-amd64
+          name: ${{ matrix.output }}
+          path: build/${{ matrix.output }}.tar.gz
           if-no-files-found: error
 
   build-macos:
@@ -205,13 +281,32 @@ jobs:
         run: |
           mkdir -p build
           if [ -d "mtr-lite-gui/build/bin/l1-gomtr-macos.app" ]; then
-            ditto -c -k --sequesterRsrc --keepParent "mtr-lite-gui/build/bin/l1-gomtr-macos.app" "build/l1-gomtr-macos-universal.zip"
+            APP_PATH="mtr-lite-gui/build/bin/l1-gomtr-macos.app"
           elif [ -d "mtr-lite-gui/build/bin/GoMTR - L1 Sistemas.app" ]; then
-            ditto -c -k --sequesterRsrc --keepParent "mtr-lite-gui/build/bin/GoMTR - L1 Sistemas.app" "build/l1-gomtr-macos-universal.zip"
+            APP_PATH="mtr-lite-gui/build/bin/GoMTR - L1 Sistemas.app"
           else
             find mtr-lite-gui/build/bin -maxdepth 2 -type f -o -type d
             exit 1
           fi
+          codesign --force --deep --sign - "$APP_PATH"
+          mkdir -p build/l1-gomtr-macos-universal
+          ditto "$APP_PATH" "build/l1-gomtr-macos-universal/$(basename "$APP_PATH")"
+          cat > build/l1-gomtr-macos-universal/README-MACOS.txt <<'EOF'
+          GoMTR - L1 Sistemas para macOS
+
+          Este pacote e assinado ad-hoc, mas nao e notarizado pela Apple.
+          Se o Finder bloquear a abertura, use uma das opcoes abaixo:
+
+          1. Clique com o botao direito no aplicativo, escolha Abrir e confirme.
+
+          2. Ou remova a quarentena no Terminal:
+
+              xattr -dr com.apple.quarantine "L1 GoMTR.app"
+
+          Se o nome do .app for diferente, ajuste o comando para o nome exibido
+          no Finder.
+          EOF
+          ditto -c -k --sequesterRsrc --keepParent "build/l1-gomtr-macos-universal" "build/l1-gomtr-macos-universal.zip"
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
